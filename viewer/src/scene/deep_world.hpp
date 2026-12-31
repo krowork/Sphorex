@@ -223,6 +223,8 @@ public:
     void settle();
     /// What falls, as it is drawn.
     [[nodiscard]] const FallingCells& falling() const noexcept { return falling_; }
+    /// How what falls is drawn (FallingCells::show_on_grid()).
+    void show_falling_on_grid(bool on) noexcept { falling_.show_on_grid(on); }
     /// Whether nothing falls, nor may be about to.
     [[nodiscard]] bool settled() const noexcept { return fall_->still() && writing_.empty() && opened_.empty(); }
     /// Whether fall() has nothing left to look for or to write: if anything,

@@ -237,8 +237,22 @@ TEST_CASE(deep_panel_fall_switch_acts_at_once) {
     CHECK(std::ranges::count(off.changed, DeepTarget::View) == 1);
     CHECK(!panel.pending());
     // F in the window.
-    panel.set_fall_fades(true);
+    panel.set_fall_fades(0.9, true);
     CHECK(panel.settings().params.view.fall_fades && panel.applied().params.view.fall_fades);
+}
+
+TEST_CASE(deep_panel_fall_switch_is_another_in_fine_cells) {
+    DeepSettings settings;
+    settings.params.ground.depth = 52;
+    DeepPanel panel(settings);
+    CHECK(!panel.settings().params.view.fades_in(0.08));  // smooth at the start
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    const auto row = panel.track_rect("falls on the grid", kWide);
+    CHECK(row.has_value());
+    (void)click(panel, middle(row.value_or(Rectangle{})));
+    CHECK(panel.settings().params.view.fall_fades_fine && panel.settings().params.view.fall_fades);
+    panel.set_fall_fades(0.08, false);
+    CHECK(!panel.applied().params.view.fall_fades_fine && panel.applied().params.view.fall_fades);
 }
 
 TEST_CASE(deep_panel_cell_size_is_the_depth_of_the_ball) {

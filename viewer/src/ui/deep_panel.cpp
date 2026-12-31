@@ -149,11 +149,14 @@ DeepSlider textures_switch() {
             [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
 }
 
-/// What falls, fading from cell to cell or moving smoothly.
-DeepSlider fall_switch() {
+/// What falls, fading from cell to cell or moving smoothly, in cells as they are set.
+DeepSlider fall_switch(double ball_radius_m) {
+    const auto cell_m = [ball_radius_m](const DeepSettings& s) {
+        return ball_radius_m / ball_shell_count(s.params.ground.depth);
+    };
     return {"falls on the grid", 0.0, 1.0, 1.0, DeepTarget::View,
-            [](const DeepSettings& s) { return s.params.view.fall_fades ? 1.0 : 0.0; },
-            [](DeepSettings& s, double v) { s.params.view.fall_fades = v >= 0.5; },
+            [cell_m](const DeepSettings& s) { return s.params.view.fades_in(cell_m(s)) ? 1.0 : 0.0; },
+            [cell_m](DeepSettings& s, double v) { s.params.view.fades_in(cell_m(s)) = v >= 0.5; },
             [](double v) { return std::string(v >= 0.5 ? "on (F)" : "off (F)"); }, true};
 }
 
@@ -196,7 +199,7 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_rad
         {"SOUND", "", {sounds_switch(), music_switch()}},
         {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
         {"DETAIL", "the cells, with Apply",
-         {theme_slider(themes), textures_switch(), fall_switch(),
+         {theme_slider(themes), textures_switch(), fall_switch(ball_radius_m),
           on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
           on("far cells", 1.0, 4.0, 0.25, T::Regenerate, [](auto& s) -> auto& { return s.params.far_coarser; },

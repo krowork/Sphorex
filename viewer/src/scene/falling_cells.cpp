@@ -54,17 +54,26 @@ void FallingCells::fade(Drawn& drawn, double cell_m, double seconds) {
 
 void FallingCells::move(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds) const {
     const double cell_m = ball.shell_thickness();
-    if (piece.flight) {
-        fly(drawn, ball, piece, seconds);
-        return;
-    }
-    drawn.look.down = piece.fallen * cell_m;
-    if (drawn.look.carried) {
+    if (!piece.flight) drawn.look.down = piece.fallen * cell_m;
+    if (drawn.look.carried || !on_grid_ || (!drawn.look.on_grid && !return_to_grid(drawn, piece))) {
+        drawn.look.on_grid = drawn.returns = false;
         drawn.look.turn = piece.turn;
+        if (piece.flight) drawn.look.flown = piece.flight->flown;
         return;
     }
-    if (piece.turn) {
-        turn(drawn, ball, piece, seconds);
+    if (piece.flight || piece.turn) {
+        if (piece.flight) {
+            fly(drawn, ball, piece, seconds);
+        } else {
+            turn(drawn, ball, piece, seconds);
+        }
+        if (drawn.returns && !drawn.look.next_meshes.empty()) {
+            // Whole there at once, where it was seen until now.
+            drawn.t = drawn.lasts;
+            fade(drawn, cell_m, 0.0);
+            drawn.returns = false;
+            drawn.look.on_grid = true;
+        }
         return;
     }
     if (drawn.t >= drawn.lasts && piece.room > drawn.next) {
@@ -77,6 +86,28 @@ void FallingCells::move(Drawn& drawn, const DeepBall& ball, const terrain::Falli
         drawn.lasts = std::clamp(piece.speed > 0.0 ? way / piece.speed : kFadeMost, kFadeLeast, kFadeMost);
     }
     fade(drawn, cell_m, seconds);
+}
+
+bool FallingCells::return_to_grid(Drawn& drawn, const terrain::FallingPiece& piece) {
+    if (drawn.returns) return true;
+    if (drawn.made.valid()) {
+        // It is of where it was then.
+        if (drawn.made.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        drawn.made = {};
+    }
+    drawn.look.from_meshes.clear();
+    drawn.look.next_meshes.clear();
+    drawn.from = drawn.next = 0;
+    drawn.t = drawn.lasts = drawn.turned = 0.0;
+    drawn.in.clear();
+    if (piece.flight || (piece.turn && piece.turn->angle > 0.0)) {
+        drawn.returns = true;
+        return true;
+    }
+    drawn.look.from_meshes = drawn.look.next_meshes = drawn.look.meshes;
+    drawn.from = drawn.next = static_cast<std::uint32_t>(piece.fallen);
+    drawn.look.on_grid = true;
+    return true;
 }
 
 void FallingCells::come_in(Drawn& drawn, std::vector<std::shared_ptr<const ChunkMesh>> meshes, double lasts) {
@@ -142,7 +173,7 @@ void FallingCells::fly(const DeepBall& ball, const std::vector<terrain::FallingP
     for (const terrain::FallingPiece& piece : falling) {
         if (!piece.flight) continue;
         const auto found = std::ranges::find(looks_, piece.number, [](const Drawn& d) { return d.look.number; });
-        if (found != looks_.end()) fly(*found, ball, piece, seconds);  // else it will be where it is by then
+        if (found != looks_.end()) move(*found, ball, piece, seconds);  // else it will be where it is by then
     }
 }
 
@@ -173,6 +204,8 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
             return looks_.back();
         }
         look.meshes = falling_meshes(ball, piece);
+        look.on_grid = on_grid_;
+        if (!on_grid_) return looks_.back();
         if (!piece.flight && piece.turn && piece.turn->angle > 0.0) {
             // Broken off another as it turned: made as it is by now, that one
             // is seen meanwhile.

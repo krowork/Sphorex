@@ -570,8 +570,8 @@ private:
             return;
         }
         if (IsKeyPressed(KEY_F)) {
-            panel_.set_fall_fades(!view().fall_fades);
-            renderer_.set_view(view());
+            const double cell_m = world_->ball().shell_thickness();
+            panel_.set_fall_fades(cell_m, !view().fades_in(cell_m));
         }
         // PageUp and PageDown zoom, as binoculars do, on the surface.
         double zoom = eye_.camera.zoom();
@@ -597,6 +597,7 @@ private:
 
     /// What nothing holds up falls, wherever it is seen from.
     void fall(double dt) {
+        world_->show_falling_on_grid(view().fades_in(world_->ball().shell_thickness()));
         const DeepWorld::Fallen fallen = world_->fall(dt, eye_.camera.eye);
         if (fallen.changed) roof_.forget();
         if (fallen.stopped == 0 || eye_.from_above()) return;

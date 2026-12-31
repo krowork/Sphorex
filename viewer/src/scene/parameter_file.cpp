@@ -60,6 +60,7 @@ std::vector<procgen::NamedValue> viewer_parameters(DeepParams& p) {
         {"deep.view.sea_ice", &v.sea_ice, 0.0, 1.0, "the ice of the season lies on the sea"},
         {"deep.view.fall_fades", &v.fall_fades, 0.0, 1.0,
          "what falls fades from cell to cell of the grid; without it, it moves smoothly"},
+        {"deep.view.fall_fades_fine", &v.fall_fades_fine, 0.0, 1.0, "the same, in cells finer than 25 cm"},
         {"deep.view.theme", &v.theme, 0.0, 0.0, "its colours and textures: default, a theme's name or its folder (--theme)"},
     };
 }

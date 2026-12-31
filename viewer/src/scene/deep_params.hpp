@@ -43,8 +43,14 @@ struct DeepView {
     /// The sea has its ice (terrain/sea_ice.hpp).
     bool sea_ice = true;
     /// What falls (falling_cells.hpp) goes from cell to cell, fading out of
-    /// some and into others; else it moves smoothly.
+    /// some and into others; else it moves smoothly. Finer than kFineM, the
+    /// cells are hardly seen, and there are many: that has its own switch.
     bool fall_fades = true;
+    bool fall_fades_fine = false;
+    static constexpr double kFineM = 0.25;
+    /// The switch for cells so thick (m).
+    [[nodiscard]] bool& fades_in(double cell_m) noexcept { return cell_m < kFineM ? fall_fades_fine : fall_fades; }
+    [[nodiscard]] bool fades_in(double cell_m) const noexcept { return cell_m < kFineM ? fall_fades_fine : fall_fades; }
     /// What it all looks like (theme.hpp): the name of a theme, or the path of
     /// its folder (--theme).
     std::string theme = "four_seasons";

@@ -219,6 +219,56 @@ TEST_CASE(falling_cells_turn_with_their_tree) {
     CHECK(falling.empty());
 }
 
+TEST_CASE(falling_cells_make_nothing_for_the_grid_when_smooth) {
+    const DeepBall ball({.radius = 6.371e6, .depth = 45});
+    const DeepCellId foot = *ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6);
+    terrain::FallingPiece tree;
+    tree.number = 1;
+    for (std::uint32_t n = 0; n < 8; ++n) {
+        DeepCellId cell = foot;
+        cell.shell += n;
+        tree.parts.push_back({cell, kRock});
+    }
+    FallingCells falling;
+    falling.show_on_grid(false);
+    const auto look = [&] { return falling.looks().front(); };
+    const auto smooth = [&] {
+        return !look().on_grid && look().meshes.size() == 1 && look().from_meshes.empty() && look().next_meshes.empty();
+    };
+    tree.fallen = 1.5;
+    falling.advance(ball, {tree}, {}, 0.02);
+    CHECK(smooth());
+    CHECK_NEAR(look().down, 1.5 * ball.shell_thickness(), 1e-9);
+    // Over to the grid at once as it comes straight down, and back.
+    falling.show_on_grid(true);
+    falling.advance(ball, {tree}, {}, 0.02);
+    CHECK(look().on_grid && look().next_meshes == look().meshes);
+    falling.show_on_grid(false);
+    falling.advance(ball, {tree}, {}, 0.02);
+    CHECK(!look().on_grid);
+    // Turning, it is seen smooth until it has its cells there, whole then.
+    const Vec3 up = ball.quad(foot).middle();
+    tree.turn = terrain::Turn{.pivot = up * ball.boundary(foot.shell),
+                              .axis = cross(up, Vec3{0.0, 0.0, 1.0}).normalized()};
+    tree.turn->angle = 0.4;
+    falling.advance(ball, {tree}, {}, 0.02);
+    CHECK(!look().on_grid && look().turn && look().turn->angle == 0.4);
+    falling.show_on_grid(true);
+    for (int i = 0; i < 2000 && !look().on_grid; ++i) {
+        falling.advance(ball, {tree}, {}, 0.02);
+        CHECK(look().on_grid || look().turn);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(look().on_grid && !look().next_meshes.empty() && look().next_meshes != look().meshes && look().share == 1.0);
+    // Lying, smooth: only what it is of goes, as it was.
+    falling.show_on_grid(false);
+    tree.landed = terrain::turned_cells(ball, tree, *tree.turn);
+    falling.advance(ball, {}, {tree}, 0.02);
+    CHECK(look().stopped && !look().on_grid);
+    falling.advance(ball, {}, {}, 0.4);
+    CHECK(falling.empty());
+}
+
 TEST_CASE(deep_walker_rises_out_of_what_falls_on_it) {
     DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
     DeepCamera camera = world.stand(20.0, 10.0, 1.7);

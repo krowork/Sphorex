@@ -172,8 +172,8 @@ private:
                    const Vector4& under) const;
     /// The opaque faces, into the scene's colours and depths.
     void draw_ground(const DeepWorld& world, const DeepCamera& camera);
-    /// What falls (DeepWorld::falling()), with the ground, as
-    /// DeepView::fall_fades says.
+    /// What falls (DeepWorld::falling()), with the ground:
+    /// on the grid or smooth, as each look says.
     void draw_falling_cells(const DeepWorld& world, const DeepCamera& camera);
     /// The water's faces, blended over the ground, reading its depths.
     void draw_water(const DeepWorld& world, const DeepCamera& camera);

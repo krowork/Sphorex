@@ -647,7 +647,7 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
         }
     };
     for (const FallingCells::Look& look : looks) {
-        if (view_.fall_fades && !look.carried) {
+        if (look.on_grid) {
             draw_all(look.next_meshes, look.next, {}, {}, 0.0, look.share, false);
             draw_all(look.from_meshes, look.from, {}, {}, look.share, 1.0, false);
         } else {

@@ -12,12 +12,12 @@ Part of the [Sphorex reference](../REFERENCE.md).
 
 <p align="center">
   <img src="../images/coast-tropical.jpg" alt="A tropical forest under cumulus" width="32%">
-  <img src="../images/savanna.jpg" alt="Acacias on the dry grass of a savanna, down to a beach and a shallow sea" width="32%">
+  <img src="../images/savanna.jpg" alt="Acacias on the dry grass of a savanna, with mangroves down to a beach and a shallow sea" width="32%">
   <img src="../images/desert.jpg" alt="A desert of sand with cacti, a few acacias and arches of sandstone" width="32%">
 </p>
 <p align="center">
-  <img src="../images/grassland.jpg" alt="A grassland with scattered trees under a layer of thin clouds" width="32%">
-  <img src="../images/taiga.jpg" alt="A taiga of spruces, pines, larches and birches, some spruces under snow" width="32%">
+  <img src="../images/grassland.jpg" alt="A grassland with groves of cypresses, olives and stone pines under bare hills" width="32%">
+  <img src="../images/taiga.jpg" alt="A taiga of spruces, pines, larches and birches" width="32%">
   <img src="../images/tundra.jpg" alt="Tundra on a mountain's slopes, under its snow" width="32%">
 </p>
 <p align="center"><sub>Warm and wet to cold: tropical forest, savanna and desert (top); grassland, taiga and tundra below the snow (bottom), each as the deep planet draws its ground.</sub></p>
@@ -31,16 +31,16 @@ BiomeWeights share = biomes.weights(c);        // blended across the borders, to
 
 ## What stands on the ground
 
-`piece_cells()` ([`ground_pieces.hpp`](../../include/sphorex/procgen/ground_pieces.hpp)) makes trees, bushes, cacti, stones and blocks of ice of the cells of a `DeepBall`. Each piece is a few solids given by a function of the place; a cell is full with at least six of its eight corners within one (five, in the coarser cells of the distance). The seed turns each piece and draws its size and its lumps, and how the trunks of some trees bend: the palms' lean out from the foot and then rise, the acacias' part low into three, the oaks' are short and crooked under thick boughs, and the pines' are nearly straight, leaning or winding. The olives are thick and twisted for their height, the willows hang down nearly to the ground, the mangroves stand on arching roots, the mountain pines are dwarfed and bent by the wind, the cypresses are dark pointed columns, the stone pines parasols on bare trunks, the sequoias the tallest of all, with a narrow crown high on a huge trunk, and the boughs of the dragon trees fan out under a flat dome. The leaves of each species of tree are a material of their own, with its own green: dark in the giant trees, yellowish in the palms and the birches, greyish in the baobabs and the olives. Those of the flowering trees are pink, all in blossom.
+`piece_cells()` ([`ground_pieces.hpp`](../../include/sphorex/procgen/ground_pieces.hpp)) makes trees, bushes, cacti, stones and blocks of ice of the cells of a `DeepBall`. Each piece is a few solids given by a function of the place; a cell is full with at least six of its eight corners within one (five, in the coarser cells of the distance). The seed turns each piece and draws its size and its lumps, and how the trunks of some trees bend: the palms' lean out from the foot and then rise, the acacias' part low into three, the oaks' are short and crooked under thick boughs, and the pines' are nearly straight, leaning or winding. The olives are thick and twisted for their height, the willows hang down nearly to the ground, the mangroves stand on arching roots, the mountain pines are dwarfed and bent by the wind, the spruces, the larches and the crowns of the sequoias are whorls of boughs round the trunk (`modelling::conifer()`), long and hanging low down and short towards a pointed top, the poplars and the cypresses are columns of plumes of leaves that rise (`modelling::plumes()`), and from the boughs of the birches they hang, the cypresses are dark and pointed, the stone pines parasols on bare trunks, the sequoias the tallest of all, with a narrow crown high on a huge trunk, and the boughs of the dragon trees fan out under a flat dome. The leaves of each species of tree are a material of their own, with its own green: dark in the giant trees, yellowish in the palms and the birches, greyish in the baobabs and the olives. Those of the flowering trees are pink, all in blossom.
 
 All the trees but the tree ferns and the mountain pines have a design for each age (`TreeAge`, `aged_design()`). With cells of 0.9 m an age has to show in the outline, not in the twigs:
 
 | Age | Outline |
 |---|---|
 | sapling | 3 to 4 m high (less, those of small kinds), in leaf from near the ground; the palms a tuft of fronds on the ground |
-| young | half to two thirds as high as a mature one, narrow, on a thin straight trunk; the pines are still cones |
+| young | half to two thirds as high as a mature one, narrow, on a thin straight trunk; the pines are still pointed cones of boughs |
 | mature | the kind's own |
-| old | oaks, beeches, birches and pines have a thick trunk and a broad crown in tufts, with a dead bough in a gap; the spruces are thinned out under a dry top; the others are as the mature, as large as they get |
+| old | oaks, beeches, birches and pines have a thick trunk and a broad crown in tufts, with a dead bough in a gap; the spruces are bare low down, with fewer boughs under a dry top; the others are as the mature, as large as they get |
 | dead | standing, without leaves, broken off, with the stubs of some boughs |
 | stump | 1 to 2 m, with moss |
 
@@ -96,7 +96,7 @@ Some 40 m on foot through each biome, as the deep planet draws it:
 </p>
 <p align="center">
   <img src="../images/walk-temperate-forest.gif" alt="A walk under the broad crowns of a temperate forest" width="32%">
-  <img src="../images/walk-grassland.gif" alt="A walk over a grassland towards a lone tree, wooded hills behind" width="32%">
+  <img src="../images/walk-grassland.gif" alt="A walk over a grassland among cypresses, oaks and stone pines" width="32%">
   <img src="../images/walk-cold-desert.gif" alt="A walk over the sand of a cold desert, cacti on the rise ahead" width="32%">
 </p>
 <p align="center">

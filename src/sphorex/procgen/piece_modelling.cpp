@@ -116,26 +116,105 @@ Solid stone(Random& random, const Vec3& c, const Vec3& r) {
     return cut_block(c, std::move(planes));
 }
 
-Solid conifer(double z0, double z1, double wide, int tiers) {
-    Solid out([=](const Vec3& p) {
+Solid conifer(Random& random, double z0, double z1, double wide, const BoughShape& shape) {
+    constexpr double kHalfThick = 0.2, kFold = 0.35, kTwigM = 0.8;
+    constexpr double kLeader = 0.32;  // the radius of the shoot at the top
+    // The lowest leave the trunk as much higher as they hang.
+    const double low = z0 + std::min(0.75 * shape.droop * wide, 0.3 * (z1 - z0)), tall = z1 - low;
+    const auto reach_at = [=](double z) {
+        const double down = std::clamp((z1 - z) / tall, 0.0, 1.0);
+        // The lowest, in the shade of the others, are a little shorter.
+        return (0.35 + (wide - 0.35) * std::pow(down, 0.85)) * (1.0 - 0.15 * std::max(0.0, down - 0.85) / 0.15);
+    };
+    std::vector<Solid> out;
+    // Closed round the trunk, and drawn out to a point.
+    Solid heart([=](const Vec3& p) {
+        if (p.z < low - 0.3 || p.z > z1) return -1.0;
+        const double radius = std::max(shape.heart * reach_at(p.z), std::min(kLeader, 0.12 + 0.2 * (z1 - p.z)));
+        return radius - std::hypot(p.x, p.y);
+    }, std::max(kLeader, shape.heart * wide));
+    heart.low.z = low - 0.3;
+    heart.high.z = z1;
+    out.push_back(std::move(heart));
+    double turn = random.uniform(0.0, kTurn);
+    // In whorls, closer to each other towards the top.
+    for (double z = low; z < z1 - 0.7;) {
+        const double here = reach_at(z), down = (z1 - z) / tall;
+        const int count = std::max(5, static_cast<int>(std::lround(shape.boughs * std::sqrt(here / 4.0))));
+        for (int i = 0; i < count; ++i) {
+            const double a = turn + kTurn * (i + random.uniform(-0.22, 0.22)) / count;
+            const double length = here * random.uniform(0.8, 1.1);
+            const double from = z + shape.apart * random.uniform(-0.25, 0.25);
+            // The young ones at the top rise, the old ones hang, with their tips up again.
+            const double droop = shape.droop * (1.5 * down - 0.5) * random.uniform(0.8, 1.2);
+            const double half = std::clamp(0.24 * length, 0.3, 0.85) * random.uniform(0.9, 1.1);
+            const double phase = random.unit();
+            const double ca = std::cos(a), sa = std::sin(a);
+            const auto middle = [=](double t) { return from - droop * length * (1.5 * t - 0.65 * t * t * t); };
+            const double m = half + 0.2;
+            const double ends = std::min(from, middle(1.0)), most = std::max(from, middle(1.0));
+            const double bow = 0.15 * std::abs(droop) * length;  // past both ends, between them
+            Solid bough([=](const Vec3& p) {
+                const double on = p.x * ca + p.y * sa, off = std::abs(p.y * ca - p.x * sa);
+                const double t = std::clamp(on / length, 0.0, 1.0);
+                // Widest past its middle, with twigs that point outwards along its edges.
+                const double twig = 2.0 * std::abs(std::remainder((on - 0.6 * off) / kTwigM + phase, 1.0));
+                const double edge = half * std::pow(std::sin(kTurn / 2.0 * std::pow(0.06 + 0.9 * t, 1.25)), 0.7) * (0.6 + 0.4 * twig);
+                return std::min({edge - off, on, length - on, kHalfThick - std::abs(p.z - middle(t) + kFold * off)});
+            }, Vec3{std::min(0.0, length * ca) - m, std::min(0.0, length * sa) - m, ends - bow - kHalfThick - kFold * half},
+               Vec3{std::max(0.0, length * ca) + m, std::max(0.0, length * sa) + m, most + bow + kHalfThick});
+            bough.thin = kHalfThick;
+            out.push_back(std::move(bough));
+        }
+        turn += kTurn * (0.5 + random.uniform(-0.15, 0.15)) / count;  // over the gaps of those under them
+        z += shape.apart * (0.55 + 0.45 * down);
+    }
+    Solid all = all_of(std::move(out));
+    all.shaped = true;
+    return all;
+}
+
+Solid plumes(Random& random, double z0, double z1, double wide, const std::function<double(double)>& radius,
+             const PlumeShape& shape) {
+    const auto reach_at = [=](double z) { return z < z0 || z > z1 ? 0.0 : std::clamp(radius(z), 0.0, wide); };
+    std::vector<Solid> out;
+    Solid heart([=](const Vec3& p) {
         if (p.z < z0 || p.z > z1) return -1.0;
-        const double tier = (z1 - z0) / tiers;
-        const double k = std::min(std::floor((p.z - z0) / tier), tiers - 1.0);
-        const double within = (p.z - z0 - k * tier) / tier;
-        // Narrower tiers would fall between the corners of the grid.
-        const double foot = 2.0 + (wide - 2.0) * (1.0 - k / (tiers - 1.0));
-        const double top = std::max(0.9, 0.45 * foot);
-        // Of boughs all round, more apart the farther out, each tier's over the
-        // gaps of the one under it.
-        const double full = foot + (top - foot) * within;
-        const double boughs = std::max(5.0, std::round(1.9 * foot));
-        const double between = 0.5 - 0.5 * std::cos(boughs * std::atan2(p.y, p.x) + 2.4 * k);
-        return full - 0.3 * std::max(0.0, full - 1.2) * between - std::hypot(p.x, p.y);
-    }, wide);
-    out.low.z = z0;
-    out.high.z = z1;
-    out.shaped = true;
-    return out;
+        return std::max(shape.heart * reach_at(p.z), std::min(0.35, 0.12 + 0.25 * (z1 - p.z))) - std::hypot(p.x, p.y);
+    }, std::max(0.35, shape.heart * wide));
+    heart.low.z = z0;
+    heart.high.z = z1;
+    out.push_back(std::move(heart));
+    double a = random.uniform(0.0, kTurn);
+    for (double z = z0 + 0.3; z < z1 - 0.4;) {
+        const double here = reach_at(z);
+        // As many as cover it all round, in a spiral by the golden angle.
+        const double count = std::max(3.0, kTurn * here / (1.5 * shape.thick));
+        a += 2.39996 + random.uniform(-0.2, 0.2);
+        const double size = random.uniform(0.7, 1.3), half = 0.5 * shape.length * size;
+        const double thick = shape.thick * random.uniform(0.85, 1.15);
+        const double tip_z = std::clamp(z + (shape.hang ? -half : half), z0, z1 - 0.1);
+        const double foot_z = std::clamp(z + (shape.hang ? half : -half), z0, z1 - 0.1);
+        // From within the heart out to the outline where it is at its middle.
+        const Vec3 foot = around(a, 0.8 * shape.heart * reach_at(foot_z), foot_z);
+        const Vec3 tip = around(a, std::max(0.0, here * random.uniform(0.72, 1.2) - 0.4 * thick), tip_z);
+        const Vec3 way = tip - foot;
+        const double length2 = std::max(1e-3, dot(way, way));
+        const Vec3 round{thick, thick, thick};
+        Solid plume([=](const Vec3& p) {
+            const double t = std::clamp(dot(p - foot, way) / length2, 0.0, 1.0);
+            // Thickest past its middle, and drawn out to its tip.
+            return thick * (0.4 + 0.6 * std::pow(std::sin(kTurn / 2.0 * std::pow(0.1 + 0.9 * t, 1.3)), 0.8)) -
+                   (p - foot - way * t).length();
+        }, Vec3{std::min(foot.x, tip.x), std::min(foot.y, tip.y), std::min(foot.z, tip.z)} - round,
+           Vec3{std::max(foot.x, tip.x), std::max(foot.y, tip.y), std::max(foot.z, tip.z)} + round);
+        plume.thin = 0.7 * thick;
+        out.push_back(std::move(plume));
+        z += shape.apart * shape.length / count;
+    }
+    Solid all = all_of(std::move(out));
+    all.shaped = true;
+    return all;
 }
 
 Solid fronds(Random& random, const Vec3& top, int count, const FrondShape& shape) {

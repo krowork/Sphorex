@@ -118,7 +118,11 @@ std::size_t set_samples(DeepWorld& world, const DeepCamera& camera, surface::Bio
             taken = std::max(taken, room.gap) + 2.0 * room.half;
             const Vec3 dir = (camera.eye + f.ahead * room.ahead + f.right * aside).normalized();
             const Vec3 foot = dir * (terrain.sea_radius() + terrain.elevation(dir, 0));
-            for (const procgen::PieceCell& piece : procgen::piece_cells(world.ball(), kind, foot, seed)) {
+            // With gaps in their crowns where the trees of the planet have them.
+            Random random(derive_seed(seed, static_cast<std::uint64_t>(kind)));
+            const bool gaps = world.ball().shell_thickness() <= procgen::kGapsCellM;
+            for (const procgen::PieceCell& piece :
+                 procgen::piece_cells(world.ball(), procgen::piece_design(kind, random), foot, seed, 0, gaps)) {
                 const auto air = static_cast<std::uint8_t>(DeepMaterial::Air);
                 if (world.edits().contents(world.ball().cell_of(piece.id)) != air) continue;
                 world.store().set(piece.id, static_cast<std::uint8_t>(piece.material));

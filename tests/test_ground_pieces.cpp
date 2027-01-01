@@ -327,6 +327,10 @@ TEST_CASE(ground_pieces_trees_have_ages) {
         CHECK(of(height, TreeAge::Young) < 0.8 * of(height, TreeAge::Mature));
         CHECK(of(height, TreeAge::Old) >= of(height, TreeAge::Mature));
         CHECK(of(height, TreeAge::Dead) < of(height, TreeAge::Mature));
+        if (!(of(crown, TreeAge::Sapling) < of(crown, TreeAge::Young) && of(crown, TreeAge::Young) < of(crown, TreeAge::Mature))) {
+            std::printf("    %s: crowns of %.0f, %.0f and %.0f cells\n", to_string(kind), of(crown, TreeAge::Sapling),
+                        of(crown, TreeAge::Young), of(crown, TreeAge::Mature));
+        }
         CHECK(of(crown, TreeAge::Sapling) < of(crown, TreeAge::Young) && of(crown, TreeAge::Young) < of(crown, TreeAge::Mature));
     }
     CHECK(kinds == 23);
@@ -477,6 +481,7 @@ TEST_CASE(ground_pieces_keep_the_underside_of_their_crowns_at_every_level) {
             // No more than the cells are coarse, and neither up nor down.
             const double all = static_cast<double>(std::max<std::size_t>(1, columns));
             const double cell = std::ldexp(ball.shell_thickness(), level);
+            if (off / all >= 0.85 * cell) std::printf("    %s, level %d: %.2f cells off\n", to_string(kind), level, off / all / cell);
             CHECK(off / all < 0.85 * cell);
             CHECK(std::abs(up / all) < 0.35 * cell);
             finer = std::move(coarser);

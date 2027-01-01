@@ -23,7 +23,7 @@ namespace {
 
 /// Another when the library's designs, or how they are made cells, change: the
 /// models kept before are then made again.
-constexpr std::uint64_t kDesigns = 1;
+constexpr std::uint64_t kDesigns = 2;
 /// The same models on every planet, for the cache to serve them all.
 constexpr std::uint64_t kSeed = 0x5b17;
 

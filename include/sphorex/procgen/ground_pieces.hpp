@@ -33,7 +33,7 @@ enum class PieceKind : std::uint8_t {
     Palm,
     Oak,            ///< a broad, lumpy crown
     Birch,          ///< a slender one on a pale stem
-    Spruce,         ///< cones over each other
+    Spruce,         ///< a pointed crown of whorls of hanging boughs
     SnowySpruce,
     Acacia,         ///< a flat crown over a trunk that forks low
     Baobab,

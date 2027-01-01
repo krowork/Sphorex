@@ -145,8 +145,27 @@ template <class Radius>
 [[nodiscard]] Solid crown(Random& random, const Vec3& c, const Vec3& r, int lumps, double lump);
 /// A stone: a block cut by planes all around, its foot in the ground.
 [[nodiscard]] Solid stone(Random& random, const Vec3& c, const Vec3& r);
-/// Cones over each other from z0 to z1, the lowest `wide`; two at least.
-[[nodiscard]] Solid conifer(double z0, double z1, double wide, int tiers);
+/// How the boughs of a conifer are.
+struct BoughShape {
+    double apart = 1.15;  ///< from a whorl of them to the next, low down (m)
+    double boughs = 9.0;  ///< in a whorl, where they are 4 m long
+    double droop = 0.5;   ///< how much the lowest hang for each metre out
+    double heart = 0.4;   ///< the share of their length that is closed, round the trunk
+};
+/// The crown of a conifer from z0 to z1, pointed, `wide` low down: boughs in
+/// whorls round the trunk, flat and with twigs along their edges.
+[[nodiscard]] Solid conifer(Random& random, double z0, double z1, double wide, const BoughShape& shape = {});
+/// The plumes of leaves of a crown.
+struct PlumeShape {
+    double length = 2.4, thick = 0.5;  ///< from end to end, and the radius of one (m)
+    bool hang = false;                 ///< their tips down, not up
+    double heart = 0.5;                ///< the share of the crown's radius that is closed, round the trunk
+    double apart = 0.8;                ///< from one to the next over it, in their length: the more, the more gaps
+};
+/// A crown from z0 to z1 of plumes of leaves that leave the trunk upwards, or
+/// hang, out to a radius by the height, `wide` at most.
+[[nodiscard]] Solid plumes(Random& random, double z0, double z1, double wide, const std::function<double(double)>& radius,
+                           const PlumeShape& shape = {});
 struct FrondShape {
     double length = 4.2, half_wide = 0.6;  ///< m
     double highest = 1.3, lowest = -0.35;  ///< how the youngest and the oldest leave the stem, over the level (rad)

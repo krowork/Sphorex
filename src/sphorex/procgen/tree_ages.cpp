@@ -62,13 +62,13 @@ modelling::Piece sapling(const Ages& of, Random& random, bool bare) {
     }
     std::vector<Part> parts{stem(of.wood, 0.0, 1.0)};
     if (of.cones) {
-        parts.push_back(part(of.leaves, conifer(0.4, h, 2.1, 2)));
+        parts.push_back(part(of.leaves, conifer(random, 0.3, h, 1.7, {.apart = 0.7})));
     } else {
         parts.push_back(part(of.leaves, ellipsoid({0.0, 0.0, 0.62 * h}, {1.5, 1.5, 0.42 * h})));
     }
     // Whatever falls between the corners, this is left. It overlaps the wood,
     // which keeps its cells, not to part from it between boundaries.
-    parts.push_back(stem(of.leaves, 0.0, h));
+    if (!of.cones) parts.push_back(stem(of.leaves, 0.0, h));
     return {std::move(parts), 3.0, h + 2.0};
 }
 
@@ -84,16 +84,14 @@ modelling::Piece young(const Ages& of, Random& random, bool bare) {
     }
     std::vector<Part> parts{stem(of.wood, 0.0, 0.45 * h), inner_stem(of.wood, 0.45 * h - 1.2, 0.7 * h)};
     if (of.cones) {
-        parts.push_back(part(of.leaves, conifer(1.3, h - 1.0, wide, 4)));
+        parts.push_back(part(of.leaves, conifer(random, 1.0, h - 0.5, wide, {.apart = 0.95})));
     } else {
-        // An egg, widest under its middle.
+        // An egg of rising boughs, widest under its middle.
         const double low = 0.24 * h;
-        parts.push_back(part(of.leaves, turned(wide, [=](double z) {
-            const double t = (z - low) / (h - low);
-            return t < 0.0 || t > 1.0 ? -1.0 : wide * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.75)), 0.6);
+        parts.push_back(part(of.leaves, plumes(random, low, h, wide, [=](double z) {
+            return wide * std::pow(std::sin(kTurn / 2.0 * std::pow((z - low) / (h - low), 0.75)), 0.7);
         })));
     }
-    parts.push_back(stem(of.leaves, 0.45 * h - 1.2, h - 0.9));
     return {std::move(parts), wide + 1.5, h + 2.0};
 }
 
@@ -146,23 +144,21 @@ modelling::Piece old_in_tufts(const OldShape& s, const Ages& of, Random& random,
     return {std::move(parts), reach, height, h, path};
 }
 
-/// A spruce past its prime: bare low down, its cones thinned out, and a dry
+/// A spruce past its prime: bare low down, its boughs thinned out, and a dry
 /// top over them.
 modelling::Piece old_spruce(const Ages& of, Random& random) {
     const double h = of.height * random.uniform(1.1, 1.3);
-    const double gap = h * random.uniform(0.5, 0.62);
     const Path straight = [](double) { return Vec3{}; };
     std::vector<Part> parts{part(of.wood, turned(1.7, [=](double z) {
                                 return z > 0.3 * h ? -1.0 : z < 0.7 ? 1.7 : 1.4;
                             }), true)};
     // Coarser cells are as wide as the trunk: there it ends in the needles.
     parts.push_back(inner_stem(of.wood, 0.05, h));
-    parts.push_back(stem(of.leaves, 0.27 * h, 0.92 * h));
     for (const double z : {0.13, 0.2}) {
         parts.push_back(dead_bough(of.wood, straight, z * h, random.uniform(0.0, kTurn), random.uniform(1.8, 2.8)));
     }
-    parts.push_back(part(of.leaves, all_of({conifer(0.27 * h, gap, 1.15 * of.wide, 2),
-                                            conifer(gap + 0.5, 0.92 * h, 0.72 * of.wide, 3)})));
+    parts.push_back(part(of.leaves, conifer(random, 0.27 * h, 0.92 * h, 1.1 * of.wide,
+                                            {.apart = 1.7, .boughs = 7.0, .droop = 0.55, .heart = 0.28})));
     return {std::move(parts), 8.0, h + 2.0, 0.3 * h};
 }
 

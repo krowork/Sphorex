@@ -122,17 +122,14 @@ Piece beech(Random& random, const Draw& draw) {
             h};
 }
 
-Piece poplar(Random&, const Draw& draw) {
+Piece poplar(Random& random, const Draw& draw) {
     const double tall = draw.tall;
     const double h = 17.0 * tall;
-    // In coarse cells only its stem is left, of leaves over its foot:
-    // the two overlap by a cell, not to part between boundaries.
     return {{stem(M::Bark, 0.0, 0.2 * h), inner_stem(M::Bark, 0.2 * h - 1.2, 0.8 * h),
-             stem(M::PoplarLeaves, 0.2 * h - 1.2, h - 1.0),
-             part(M::PoplarLeaves, turned(2.2, [h](double z) {
+             part(M::PoplarLeaves, plumes(random, 1.8, h, 2.2, [h](double z) {
                  const double t = (z - 1.8) / (h - 1.8);
-                 return t < 0.0 || t > 1.0 ? -1.0 : 2.2 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.7)), 0.45);
-             }))},
+                 return 2.2 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.7)), 0.55);
+             }, {.length = 3.4, .thick = 0.6, .heart = 0.4, .apart = 0.9}))},
             4.0,
             h + 2.0};
 }
@@ -158,12 +155,12 @@ Piece pine(Random& random, const Draw& draw) {
     return {std::move(parts), 6.5 + std::hypot(lean, sway), h + 3.5};
 }
 
-Piece larch(Random&, const Draw& draw) {
+Piece larch(Random& random, const Draw& draw) {
     const double size = draw.size, tall = draw.tall;
     const double h = 15.0 * tall;
     return {{stem(M::Bark, 0.0, 0.5 * h), inner_stem(M::Bark, 0.5 * h - 1.2, 0.72 * h),
-             part(M::LarchNeedles, conifer(3.0, h - 2.0, 3.3 * size, 4)),
-             stem(M::LarchNeedles, 0.5 * h, h - 1.5)},
+             part(M::LarchNeedles, conifer(random, 3.0, h - 1.0, 3.3 * size,
+                                           {.apart = 1.3, .boughs = 8.0, .droop = 0.2, .heart = 0.36}))},
             5.0,
             h + 2.0};
 }
@@ -191,25 +188,30 @@ Piece oak(Random& random, const Draw& draw) {
 }
 
 Piece birch(Random& random, const Draw& draw) {
-    const double tall = draw.tall;
-    const double h = 11.0 * tall;
-    return {{stem(M::PaleBark, 0.0, h - 1.0),
-             part(M::BirchLeaves, crown(random, {0.0, 0.0, h - 2.0}, {2.2, 2.2, 4.2}, 5, 1.4))},
-            5.0,
-            h + 4.0};
+    const double turn = draw.turn, tall = draw.tall;
+    const double h = 11.0 * tall, low = 0.36 * h, high = h + 2.4;
+    std::vector<Part> parts{stem(M::PaleBark, 0.0, h - 1.0)};
+    // Thin boughs that rise to where the twigs hang from.
+    for (int i = 0; i < 5; ++i) {
+        const double a = turn + 2.39996 * i, z = h * (0.4 + 0.1 * i), out = 1.9 - 0.2 * i;
+        parts.push_back(part(M::PaleBark, rod({0.0, 0.0, z}, around(a, out, z + 1.4 * out), 0.36, 0.28)));
+    }
+    parts.push_back(part(M::BirchLeaves, plumes(random, low, high, 2.9, [=](double z) {
+        const double t = (z - low) / (high - low);
+        return 2.9 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.9)), 0.6) * (0.92 + 0.18 * std::sin(2.1 * z + turn));
+    }, {.length = 1.7, .thick = 0.8, .hang = true, .heart = 0.3, .apart = 1.1})));
+    return {std::move(parts), 5.0, h + 4.0};
 }
 
 Piece spruce(Random& random, const Draw& draw) {
     const double size = draw.size, tall = draw.tall;
     const double h = 17.0 * tall;
-    Part needles = part(M::Needles, conifer(1.8, h - 2.0, 4.8 * size, 5));
-    Part tip = stem(M::Needles, 0.5 * h, h - 1.5);
+    Part needles = part(M::Needles, conifer(random, 1.5, h - 0.8, 4.8 * size));
     if (draw.kind == PieceKind::SnowySpruce) {
-        needles.cap = tip.cap = M::Snow;
-        needles.cap_where = tip.cap_where = drifts(random, h);
+        needles.cap = M::Snow;
+        needles.cap_where = drifts(random, h);
     }
-    return {{stem(M::Bark, 0.0, 0.5 * h), inner_stem(M::Bark, 0.5 * h - 1.2, 0.75 * h), std::move(needles),
-             std::move(tip)},
+    return {{stem(M::Bark, 0.0, 0.5 * h), inner_stem(M::Bark, 0.5 * h - 1.2, 0.75 * h), std::move(needles)},
             7.0,
             h + 2.0};
 }
@@ -275,18 +277,15 @@ Piece olive(Random& random, const Draw& draw) {
     return {std::move(parts), 5.8 + lean, h + 4.0, h, path};
 }
 
-Piece cypress(Random&, const Draw& draw) {
+Piece cypress(Random& random, const Draw& draw) {
     const double tall = draw.tall;
     const double h = 14.0 * tall;
-    // Its narrow crown may fall between the corners of coarse cells:
-    // there the stem of leaves is left.
     return {{stem(M::Bark, 0.0, 1.0), inner_stem(M::Bark, 0.9, 0.7 * h),
-             stem(M::CypressNeedles, 0.0, h - 1.0),
-             part(M::CypressNeedles, turned(2.0, [h](double z) {
-                 const double t = (z - 0.6) / (h - 0.6);
+             part(M::CypressNeedles, plumes(random, 0.5, h, 1.9, [h](double z) {
+                 const double t = (z - 0.5) / (h - 0.5);
                  // Widest low, and drawn out to its point.
-                 return t < 0.0 || t > 1.0 ? -1.0 : 2.0 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.45)), 0.6);
-             }))},
+                 return 1.9 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.5)), 0.7);
+             }, {.length = 3.0, .thick = 0.5, .heart = 0.6}))},
             4.0,
             h + 2.0};
 }
@@ -321,7 +320,8 @@ Piece sequoia(Random& random, const Draw& draw) {
                                  }), true),
                             inner_stem(M::Bark, 0.8 * h - 1.0, 0.9 * h)};
     // Some boughs under the crown, each with its tuft.
-    std::vector<Solid> leaves{conifer(0.45 * h, h - 1.0, 4.9, 5)};
+    parts.push_back(part(M::SequoiaNeedles, conifer(random, 0.45 * h, h - 0.5, 4.9, {.apart = 1.4, .droop = 0.3, .heart = 0.5})));
+    std::vector<Solid> leaves;
     for (int i = 0; i < 3; ++i) {
         const double a = turn + kTurn * (i + random.uniform(-0.25, 0.25)) / 3.0;
         const double z = h * random.uniform(0.33, 0.45);
@@ -330,7 +330,6 @@ Piece sequoia(Random& random, const Draw& draw) {
         leaves.push_back(ellipsoid(tip + Vec3{0.0, 0.0, 0.4}, {2.2, 2.2, 1.5}));
     }
     parts.push_back(part(M::SequoiaNeedles, all_of(std::move(leaves))));
-    parts.push_back(stem(M::SequoiaNeedles, 0.6 * h, h - 0.5));
     return {std::move(parts), 8.0, h + 2.0, 0.5 * h};
 }
 

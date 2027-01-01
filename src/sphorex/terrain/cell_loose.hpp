@@ -8,8 +8,6 @@
 #include <cstdint>
 #include <optional>
 #include <queue>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -20,16 +18,16 @@ struct Search {
     enum class Phase : std::uint8_t { Firm, Strays, Leaves, LeavesAlone };
     DeepCellId from;
     Phase phase = Phase::Firm;
-    std::unordered_set<DeepCellId> seen;  ///< all joined to `from`
+    CellSet seen;  ///< all joined to `from`
     Seeds next;
     /// Those loose around which strays are looked for, and what stands there.
     std::vector<DeepCellId> around;
-    std::unordered_set<DeepCellId> stand;
+    CellSet stand;
     /// Snow that lies on leaves alone, and that which something firm holds.
-    std::unordered_set<DeepCellId> carried, settled;
+    CellSet carried, settled;
     /// Of the leaves around what is loose, how many cells away it is, and
     /// how many anything firm that stands: the nearest first.
-    std::unordered_map<DeepCellId, int> from_loose, from_standing;
+    CellMap<int> from_loose, from_standing;
     std::queue<std::pair<DeepCellId, int>> leaves, standing;
     bool collapses = false;  ///< it was held, but too heavy: others may be now
 };
@@ -85,10 +83,10 @@ private:
     std::size_t most_cells_;
     int leaf_reach_;
     Seeds firm_seeds_, leaf_seeds_;        ///< to be looked at
-    std::unordered_set<DeepCellId> held_;  ///< firm, and known to be held
+    CellSet held_;  ///< firm, and known to be held
     /// Leaves joined to some of those, until any more are let loose: a crown is
     /// followed once, not from each of its leaves.
-    std::unordered_set<DeepCellId> held_leaves_;
+    CellSet held_leaves_;
     std::optional<Search> looking_;
 };
 

@@ -3,7 +3,6 @@
 #include "cell_pieces.hpp"
 
 #include "../parallel.hpp"
-#include "sphorex/deep_mesh.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -32,8 +31,8 @@ std::vector<FallingPiece::Part> without_crumbs(const DeepBall& ball, std::vector
     std::vector<char> alone(parts.size(), 0);
     detail::in_parallel(parts.size(), [&](const detail::Part& share) {
         for (std::size_t i = share.first(); i < share.last(); ++i) {
-            alone[i] = std::ranges::none_of(neighbour_cells(ball, ball.cell_of(parts[i].cell)), [&](const ChunkCell& next) {
-                return std::ranges::binary_search(parts, ball.first_cell(next), {}, &FallingPiece::Part::cell);
+            alone[i] = std::ranges::none_of(cells_beside(ball, parts[i].cell), [&](const DeepCellId& next) {
+                return std::ranges::binary_search(parts, next, {}, &FallingPiece::Part::cell);
             });
         }
     });
@@ -338,10 +337,9 @@ void Pieces::loosen(std::vector<FallingPiece::Part> parts) {
         Loosened out;
         out.piece = made_of(std::move(its));
         out.edits.reserve(out.piece.parts.size());
-        out.taken.reserve(out.piece.parts.size());
         for (const FallingPiece::Part& part : out.piece.parts) {
             out.edits.push_back({part.cell, kAir});
-            out.taken.at(part.cell) = kAir;
+            out.taken.set(part.cell, kAir);
         }
         return out;
     });
@@ -419,7 +417,7 @@ bool Pieces::lies_afloat(const FallingPiece& piece) const {
     std::optional<std::uint32_t> surface;  // the highest shell with water beside it
     for (const FallingPiece::Part& part : piece.parts) {
         if (surface && part.cell.shell <= *surface) continue;
-        const std::vector<DeepCellId> around = cells_.beside(part.cell);
+        const BySide<DeepCellId> around = cells_.beside(part.cell);
         if (std::ranges::any_of(around, [&](const DeepCellId& id) {
                 return id.shell == part.cell.shell && cells_.known(id) == kWater;
             })) {

@@ -8,7 +8,6 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -40,7 +39,7 @@ private:
         std::size_t ray = 0;     ///< the one being followed, to what it meets
         double along = 0.0;      ///< how far (m)
         /// What was firm where its crater is: the gas is still held by it.
-        std::unordered_set<DeepCellId> dug;
+        CellSet dug;
         bool held = false;       ///< is the ray past what holds that?
         double room = 0.0;       ///< what the rays up go through until then (m³)
         double shut = 0.0;       ///< of all there is over it, how much holds it
@@ -52,7 +51,7 @@ private:
         std::vector<Sheet> sheets;
         std::vector<std::pair<double, DeepCellId>> met;  ///< how far, the nearest last once all are
         bool sorted = false;
-        std::unordered_set<DeepCellId> seen;  ///< of what was looked at already
+        CellSet seen;  ///< of what was looked at already
         std::optional<Pieces::Blow> blow;     ///< on the last of those met
     };
 

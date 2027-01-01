@@ -60,7 +60,9 @@ public:
         };
         /// To be followed from there.
         Blow(const Contact& hit, const Vec3& level_ahead)
-            : at(hit), ahead(level_ahead), cells{hit.cell}, joined(1), index{{hit.cell, 0}}, next{hit.cell} {}
+            : at(hit), ahead(level_ahead), cells{hit.cell}, joined(1), next{hit.cell} {
+            index.set(hit.cell, 0);
+        }
 
         Contact at;
         Vec3 ahead;  ///< the way it is hit, level
@@ -76,7 +78,7 @@ public:
         /// The firm cells joined to it, and to which of them each is joined.
         std::vector<DeepCellId> cells;
         std::vector<std::vector<std::uint32_t>> joined;
-        std::unordered_map<DeepCellId, std::uint32_t> index;
+        CellMap<std::uint32_t> index;
         std::set<DeepCellId, Highest> next;
         std::unordered_map<std::uint32_t, std::size_t> in_shell;
         /// What would break off, if anything, and what that takes (kJ).

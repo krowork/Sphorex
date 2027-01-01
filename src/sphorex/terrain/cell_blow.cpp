@@ -249,7 +249,7 @@ void Pieces::follow_blow(Blow& blow) const {
         return;
     }
     blow.next.erase(blow.next.begin());
-    const std::uint32_t here = blow.index.at(cell);
+    const std::uint32_t here = *blow.index.find(cell);
     for (const auto& [next, holds] : cells_.joined(cell)) {
         if (!is_firm(holds)) continue;
         const auto [there, first] = blow.index.try_emplace(next, static_cast<std::uint32_t>(blow.cells.size()));
@@ -258,7 +258,7 @@ void Pieces::follow_blow(Blow& blow) const {
             blow.joined.emplace_back();
             blow.next.insert(next);
         }
-        blow.joined[here].push_back(there->second);
+        blow.joined[here].push_back(*there);
     }
 }
 

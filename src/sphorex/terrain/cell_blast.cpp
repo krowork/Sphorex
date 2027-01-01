@@ -113,8 +113,10 @@ std::vector<DeepCellId> Blasts::crater(const Vec3& place, double tnt_kg) const {
     const auto away = [&](const DeepCellId& cell) { return (cells_.middle_of(cell) - place).length(); };
     // How much is spent on the way to the middle of each: 1 is all of it. The
     // nearest first, so that what is between is known.
-    std::unordered_map<DeepCellId, double> spent{{*from, 0.0}};
-    std::unordered_set<DeepCellId> found{*from};
+    CellMap<double> spent;
+    spent.set(*from, 0.0);
+    CellSet found;
+    found.insert(*from);
     using Far = std::pair<double, DeepCellId>;
     std::priority_queue<Far, std::vector<Far>, std::greater<>> next;
     next.push({0.0, *from});
@@ -128,20 +130,20 @@ std::vector<DeepCellId> Blasts::crater(const Vec3& place, double tnt_kg) const {
             double before = 0.0, from_there = 0.0;
             for (double back = step; back < far; back += step) {
                 const std::optional<DeepCellId> on = cells_.locate(middle - way * back);
-                const auto its = on ? spent.find(*on) : spent.end();
-                if (its == spent.end() || *on == cell) continue;
-                before = its->second;
+                const double* its = on ? spent.find(*on) : nullptr;
+                if (its == nullptr || *on == cell) continue;
+                before = *its;
                 from_there = *on == *from ? 0.0 : std::min(far, away(*on));
                 break;
             }
             const double all = before + (far - from_there) * spent_a_metre(cell);
-            spent.emplace(cell, all);
+            spent.set(cell, all);
             if (all > 1.0) continue;
         }
         // The last of all has nothing under it.
         if (cell.shell > 0 && !is_open(cells_.known(cell))) out.push_back(cell);
         for (const DeepCellId& to : cells_.beside(cell)) {
-            if (found.insert(to).second) next.push({away(to), to});
+            if (found.insert(to)) next.push({away(to), to});
         }
     }
     std::ranges::sort(out);
@@ -315,7 +317,8 @@ std::vector<DeepCellId> Blasts::spread_out(const Gust& gust, const Gust::Sheet& 
         return from.over ? last : cell;
     };
     std::vector<DeepCellId> tops;
-    std::unordered_set<DeepCellId> found{from.cell};
+    CellSet found;
+    found.insert(from.cell);
     using Far = std::pair<double, DeepCellId>;
     std::priority_queue<Far, std::vector<Far>, std::greater<>> next;
     const auto away = [&](const DeepCellId& cell) { return (cells_.middle_of(cell) - gust.place).length(); };
@@ -327,7 +330,7 @@ std::vector<DeepCellId> Blasts::spread_out(const Gust& gust, const Gust::Sheet& 
         if (!top) continue;
         tops.push_back(*top);
         for (const auto& [to, holds] : cells_.joined(cell)) {
-            if (is_firm(holds) && found.insert(to).second) next.push({away(to), to});
+            if (is_firm(holds) && found.insert(to)) next.push({away(to), to});
         }
     }
     // Two of a column, one over the other, are one.

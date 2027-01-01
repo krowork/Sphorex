@@ -88,7 +88,7 @@ bool Bearing::look(std::vector<DeepCellId>& left) {
         standing_->cells.push_back(from);
         standing_->ground.push_back(0);
         standing_->joined.emplace_back();
-        standing_->index.emplace(from, 0);
+        standing_->index.set(from, 0);
         standing_->next.insert(from);
     }
     return true;
@@ -104,13 +104,12 @@ void Bearing::begin_again() {
 }
 
 std::int32_t Bearing::run_of(Hanging& h, const DeepCellId& cell) const {
-    const auto found = h.run.find(cell);
-    if (found != h.run.end()) return found->second;
+    if (const std::int32_t* found = h.run.find(cell)) return *found;
     // Down to where there is nothing firm under it: if it is far, it stands.
     DeepCellId low = cell;
     for (std::uint32_t n = 0;; ++n) {
         if (n >= CellFall::kFooted || cells_.is_last(low)) {
-            h.run.emplace(cell, -1);
+            h.run.set(cell, -1);
             return -1;
         }
         const DeepCellId under = FallingPiece::down(low, 1);
@@ -126,14 +125,14 @@ std::int32_t Bearing::run_of(Hanging& h, const DeepCellId& cell) const {
         run.tonnes += cells_.tonnes_of(up, contents);
         // As thick as this, it is as good as the ground.
         if (run.cells.size() > CellFall::kFooted) {
-            h.run.emplace(cell, -1);
+            h.run.set(cell, -1);
             return -1;
         }
     }
     run.place = cells_.middle_of(low).normalized() * ball_.boundary(h.from.shell);
     run.side = side_of(cells_.area_of(low));
     const auto number = static_cast<std::int32_t>(h.runs.size());
-    for (const DeepCellId& its : run.cells) h.run.insert_or_assign(its, number);
+    for (const DeepCellId& its : run.cells) h.run.set(its, number);
     h.next.insert({(run.place - (h.runs.empty() ? run.place : h.runs.front().place)).length(), number});
     h.runs.push_back(std::move(run));
     return number;
@@ -295,8 +294,7 @@ void Bearing::weigh_hanging(Hanging& h) {
 }
 
 std::optional<bool> Bearing::grounded(const DeepCellId& cell) {
-    const auto found = ground_.find(cell);
-    if (found != ground_.end()) return found->second;
+    if (const bool* found = ground_.find(cell)) return *found;
     if (cells_.is_last(cell)) return true;
     level_.emplace();
     level_->cells.push_back(cell);
@@ -309,7 +307,7 @@ void Bearing::follow_level() {
     if (l.cells.size() <= widest_ && l.looked < l.cells.size()) {
         const DeepCellId cell = l.cells[l.looked++];
         for (const auto& [next, holds] : cells_.joined(cell)) {
-            if (next.shell == cell.shell && is_firm(holds) && l.in.insert(next).second) l.cells.push_back(next);
+            if (next.shell == cell.shell && is_firm(holds) && l.in.insert(next)) l.cells.push_back(next);
         }
         return;
     }
@@ -336,7 +334,7 @@ void Bearing::follow_level() {
         }
         return;
     }
-    for (const DeepCellId& id : l.cells) ground_[id] = 4 * l.deep >= kSome;
+    for (const DeepCellId& id : l.cells) ground_.set(id, 4 * l.deep >= kSome);
     level_.reset();
 }
 
@@ -347,7 +345,7 @@ void Bearing::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
     }
     if (s.cells.size() > most_standing_) {
         // Too large to tell: it is left as it is, all of it at once.
-        for (const DeepCellId& cell : s.cells) ground_[cell] = true;
+        for (const DeepCellId& cell : s.cells) ground_.set(cell, true);
         standing_.reset();
         return;
     }
@@ -355,7 +353,7 @@ void Bearing::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
     const std::optional<bool> ground = grounded(cell);
     if (!ground) return;
     s.next.erase(s.next.begin());
-    const std::uint32_t here = s.index.at(cell);
+    const std::uint32_t here = *s.index.find(cell);
     if (*ground) {
         s.ground[here] = 1;
         return;
@@ -369,7 +367,7 @@ void Bearing::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
             s.joined.emplace_back();
             s.next.insert(next);
         }
-        s.joined[here].push_back(there->second);
+        s.joined[here].push_back(*there);
     }
 }
 

@@ -1,9 +1,9 @@
 // What a piece turned over is in the ball's cells: see cell_fall.hpp.
 #include "sphorex/terrain/cell_fall.hpp"
 
-#include "sphorex/deep_mesh.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 #include "../parallel.hpp"
+#include "cell_blocks.hpp"
 #include "cell_locator.hpp"
 
 #include <algorithm>
@@ -85,8 +85,7 @@ void fit_together(const DeepBall& ball, std::vector<Edge>& edges, const std::uno
     std::vector<Beside> beside(edges.size());
     detail::in_parallel(edges.size(), [&](const detail::Part& share) {
         for (std::size_t i = share.first(); i < share.last(); ++i) {
-            for (const ChunkCell& next : neighbour_cells(ball, ball.cell_of(edges[i].cell))) {
-                const DeepCellId id = ball.first_cell(next);
+            for (const DeepCellId& id : fall::cells_beside(ball, edges[i].cell)) {
                 ++beside[i].all;
                 if (const auto found = at.find(id); found != at.end()) {
                     beside[i].edges.push_back(found->second);
@@ -210,9 +209,7 @@ void hold_together(const DeepBall& ball, Fill& cells, const std::vector<std::pai
         if (first) {
             found->second.fill(cell);
             std::size_t i = 0;
-            for (const ChunkCell& next : neighbour_cells(ball, ball.cell_of(cell))) {
-                found->second[i++] = ball.first_cell(next);
-            }
+            for (const DeepCellId& next : fall::cells_beside(ball, cell)) found->second[i++] = next;
         }
         return found->second;
     };

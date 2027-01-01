@@ -9,8 +9,6 @@
 #include <cstdint>
 #include <optional>
 #include <set>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -56,7 +54,7 @@ private:
         DeepCellId from;
         std::vector<Run> runs;
         std::vector<Joint> joints;
-        std::unordered_map<DeepCellId, std::int32_t> run;  ///< of a cell
+        CellMap<std::int32_t> run;  ///< of a cell
         std::set<std::pair<double, std::int32_t>> next;    ///< the nearest first
     };
     /// What stands on the ground and a cell is of, down to it.
@@ -65,14 +63,14 @@ private:
         std::vector<DeepCellId> cells;
         std::vector<char> ground;  ///< is each of them? What it is joined to is not followed
         std::vector<std::vector<std::uint32_t>> joined;
-        std::unordered_map<DeepCellId, std::uint32_t> index;
+        CellMap<std::uint32_t> index;
         std::set<DeepCellId, Highest> next;
     };
 
     /// The cells of a level joined to each other, being looked at.
     struct Level {
         std::vector<DeepCellId> cells;
-        std::unordered_set<DeepCellId> in;
+        CellSet in;
         std::size_t looked = 0;
         std::size_t sampled = 0, deep = 0;  ///< of some of them, those firm far down
         std::optional<DeepCellId> low;        ///< how far down it is known to be, of the one now
@@ -104,7 +102,7 @@ private:
     std::size_t widest_ = CellFall::kWidest;
     std::uint32_t footed_ = CellFall::kFooted;
     Seeds hang_seeds_, stand_seeds_;               ///< to be weighed
-    std::unordered_map<DeepCellId, bool> ground_;  ///< those looked at (grounded())
+    CellMap<bool> ground_;  ///< those looked at (grounded())
     std::optional<Level> level_;
     std::optional<Hanging> hanging_;
     std::optional<Standing> standing_;

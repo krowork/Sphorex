@@ -1,4 +1,5 @@
 // Tests of the cells that fall once nothing holds them up.
+#include "../src/sphorex/terrain/cell_blocks.hpp"
 #include "../src/sphorex/terrain/cell_body.hpp"
 #include "../src/sphorex/terrain/cell_locator.hpp"
 #include "sphere_fixtures.hpp"
@@ -1738,4 +1739,79 @@ TEST_CASE(cell_locator_finds_as_the_ball_does) {
             }
         }
     }
+}
+
+TEST_CASE(cells_beside_are_the_neighbours_of_the_ball) {
+    // All over it, on the edges of the bases and where bands begin and end too.
+    for (const int depth : {0, 1, 2, 3, 7, 12, 45, 52}) {
+        const DeepBall ball{{.radius = 6.371e6, .depth = depth}};
+        Random random(5);
+        const auto check = [&](const DeepCellId& cell) {
+            std::vector<DeepCellId> want;
+            for (const ChunkCell& next : neighbour_cells(ball, ball.cell_of(cell))) want.push_back(ball.first_cell(next));
+            const auto got = fall::cells_beside(ball, cell);
+            CHECK(std::ranges::equal(got, want));
+        };
+        for (int i = 0; i < 3000; ++i) {
+            DeepCellId cell;
+            cell.shell = static_cast<std::uint32_t>(random.below(ball.num_shells()));
+            cell.depth = static_cast<std::uint8_t>(ball.shell_depth(cell.shell));
+            const auto [first, end] = ball.band(cell.depth);
+            if (i % 4 == 1) cell.shell = first;
+            if (i % 4 == 2) cell.shell = end - 1;
+            cell.base = static_cast<std::uint8_t>(random.below(static_cast<std::uint64_t>(quad_bases(cell.depth))));
+            const std::uint64_t all = (std::uint64_t{1} << quad_bits(cell.depth)) - 1;
+            cell.path = random.below(all + 1);
+            // On one edge of the base or another, or at a corner of it.
+            if (i % 3 == 1) cell.path &= random.below(2) == 0 ? 0x5555555555555555ull : 0xAAAAAAAAAAAAAAAAull;
+            if (i % 3 == 2) cell.path |= (random.below(2) == 0 ? 0x5555555555555555ull : 0xAAAAAAAAAAAAAAAAull) & all;
+            check(cell);
+        }
+    }
+}
+
+TEST_CASE(cell_maps_hold_what_maps_do) {
+    const DeepBall ball{{.radius = 6.371e6, .depth = 45}};
+    const DeepCellId middle = *ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6);
+    Random random(7);
+    fall::CellMap<int> cells;
+    std::map<DeepCellId, int> want;
+    const auto same = [&] {
+        CHECK(cells.size() == want.size() && cells.empty() == want.empty());
+        std::map<DeepCellId, int> all;
+        cells.each([&](const DeepCellId& cell, int value) { all.emplace(cell, value); });
+        CHECK(all == want);
+    };
+    for (int i = 0; i < 40'000; ++i) {
+        DeepCellId cell = middle;
+        cell.path ^= random.below(1u << 12);
+        cell.shell += static_cast<std::uint32_t>(random.below(40));
+        const int value = static_cast<int>(random.below(1000));
+        switch (random.below(4)) {
+            case 0: {
+                const auto [its, first] = cells.try_emplace(cell, value);
+                const auto [found, added] = want.try_emplace(cell, value);
+                CHECK(first == added && *its == found->second);
+                break;
+            }
+            case 1: cells.set(cell, value); want.insert_or_assign(cell, value); break;
+            case 2: cells.erase(cell); want.erase(cell); break;
+            default: {
+                const int* its = cells.find(cell);
+                const auto found = want.find(cell);
+                CHECK((its != nullptr) == (found != want.end()));
+                if (its != nullptr && found != want.end()) CHECK(*its == found->second);
+            }
+        }
+    }
+    same();
+    fall::CellMap<int> moved = std::move(cells);
+    cells = std::move(moved);
+    same();
+    CHECK(moved.empty() && !moved.contains(middle));
+    cells.clear();
+    want.clear();
+    same();
+    cells.set(middle, 1);
+    CHECK(cells.size() == 1 && cells.contains(middle));
 }

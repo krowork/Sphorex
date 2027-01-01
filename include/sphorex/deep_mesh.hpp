@@ -25,7 +25,7 @@
 // cell's contents and its normals point straight up, as the top's do: seen
 // aslant it looks as that ground, not as a wall along the chunk's edge. The
 // normal of each of its vertices is 1 / (1 + k) long, k cells under the top
-// (ChunkVertex; in bytes, k within 0.06), for what is drawn by the height to
+// (ChunkVertex), for what is drawn by the height to
 // go by the top's.
 //
 // Leaves. A crown is no ground: a skirt under its leaves, lit as a top, shines
@@ -84,6 +84,20 @@
 // ones, are the last under it that is the same to the eye (ContentKind), or
 // kShelteredMark - 1 if none is.
 //
+// Occlusion. In the corners of the ground less of the sky's light comes in.
+// Each vertex of an opaque face tells how much of what is around it there is
+// solid (ChunkVertex::occlusion()): of the other three cells that meet at its
+// corner on the side the face looks to, how many, and all three if the two
+// next to the face's own are, whatever lies behind them. So it is the same for
+// all the faces in a plane around a corner, which share the vertex, and for
+// those of the next chunk, whose halo holds the same cells (sides_above,
+// sides_below and beyond, for those at the chunk's edges; without them what is
+// there is taken as open). A skirt's are those of the top it hangs from. A
+// face's two triangles part along the diagonal whose ends are the less
+// occluded: else a dark corner would spread over it one way or the other by
+// how it lies. The faces that only close the leaves at a chunk's edge, and
+// the rivers' beds drawn over their cells, have none.
+//
 // Vertices. A wall's corner the same to the bit as another wall's (the
 // next along the edge, or over or under it) is shared with it.
 //
@@ -99,6 +113,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <tuple>
 #include <span>
 #include <utility>
@@ -140,6 +155,11 @@ struct ChunkTopology {
     /// four corners among them (4 225 of them for 4 096 columns).
     std::vector<std::array<std::uint32_t, 4>> corners;
     std::uint32_t corner_count = 0;
+    /// The columns around each of those corners, in turn, as the chunk's
+    /// columns lie: the one that has it as its corner 0, then 1, 2 and 3. One
+    /// outside the chunk is columns + its border, or, if it only touches the
+    /// chunk's corner k, columns + borders + k.
+    std::vector<std::array<std::uint32_t, 4>> around;
 };
 
 /// The topology of a chunk with 2^column_depths columns. All are made at
@@ -153,6 +173,15 @@ struct ChunkTopology {
 /// std::invalid_argument unless the column and edge are in range.
 [[nodiscard]] ChunkCell cell_across(const DeepBall& ball, const ChunkGeometry& geometry, std::uint32_t column,
                                     int edge);
+
+/// The cell of the same level that only touches a chunk at its corner k (of
+/// its quad), in its first layer; none where three chunks meet. Throws
+/// std::invalid_argument unless 0 <= corner < 4.
+[[nodiscard]] std::optional<ChunkCell> cell_beyond(const DeepBall& ball, const ChunkKey& key, int corner);
+
+/// The chunks of the same level whose mesh depends on a cell: its own, first,
+/// and those it touches, by a side, an edge or a corner (their halos hold it).
+[[nodiscard]] std::vector<ChunkKey> chunks_touching(const DeepBall& ball, const ChunkCell& cell);
 
 /// The cells of the same level next to a cell: across its four edges, in
 /// their order, and,
@@ -208,21 +237,45 @@ struct ChunkHalo {
     std::vector<RiverBed> beds{};
     /// How the rivers run; empty for none.
     std::vector<RiverFlow> flows{};
+    /// Over the last layer and under the first of each of `across`, for the
+    /// occlusion (see the top of this header): by border; 0 where that is in a
+    /// band of another depth. Empty for nothing.
+    std::vector<std::uint8_t> sides_above{};
+    std::vector<std::uint8_t> sides_below{};
+    /// The columns that only touch the chunk at a corner.
+    struct Beyond {
+        std::uint8_t corner = 0;  ///< of the chunk's quad
+        ChunkCell cell;           ///< cell_beyond()
+        /// Under its first layer, its layers', and over the last.
+        std::vector<std::uint8_t> contents;
+
+        friend bool operator==(const Beyond&, const Beyond&) = default;
+    };
+    std::vector<Beyond> beyond{};
 };
 
-/// 16 bytes: a position and, packed in 32 bits, a normal and contents.
+/// 16 bytes: a position and, packed in 32 bits, a normal, an occlusion and
+/// contents.
 struct ChunkVertex {
     std::array<float, 3> position;  ///< relative to the chunk's origin
-    /// The normal's x, y and z as signed bytes (×127), then the contents.
-    /// It is of unit length, but a skirt's (see the top of this header):
-    /// 1 / (1 + k) at k cells under the top of the ground. A river's top leans
-    /// downstream (kFlowLean).
+    /// From the lowest bit: the normal's direction, 10 bits each for its x
+    /// and y on the octahedron folded flat (within 0.2 degrees); 2 for k, as it is of
+    /// unit length, but a skirt's (see the top of this header): 1 / (1 + k)
+    /// at k cells under the top of the ground; 2 for the occlusion; and 8 for the
+    /// contents. A river's top leans downstream (kFlowLean). deep.vert unpacks it.
     std::uint32_t packed = 0;
 
-    [[nodiscard]] static std::uint32_t pack(const Vec3& normal, std::uint8_t contents) noexcept;
+    [[nodiscard]] static std::uint32_t pack(const Vec3& normal, std::uint8_t contents,
+                                            std::uint8_t occlusion = 0) noexcept;
+    /// From 0, open, to kMostOcclusion (see Occlusion at the top of this header).
+    [[nodiscard]] std::uint8_t occlusion() const noexcept { return static_cast<std::uint8_t>(packed >> 22 & 3u); }
     [[nodiscard]] Vec3 normal() const noexcept;  ///< about as long as said
     [[nodiscard]] std::uint8_t contents() const noexcept { return static_cast<std::uint8_t>(packed >> 24); }
 };
+
+inline constexpr std::uint8_t kMostOcclusion = 3;
+/// The most cells a skirt goes down: what a vertex can tell.
+inline constexpr int kMostSkirtCells = 3;
 
 struct ChunkMesh {
     /// Of a list of indices (see Order at the top of this header): how many
@@ -284,7 +337,8 @@ struct ChunkMesh {
 };
 
 struct ChunkMeshOptions {
-    /// Cells of the chunk's level the skirts go down (0 for none).
+    /// Cells of the chunk's level the skirts go down (0 for none, at most
+    /// kMostSkirtCells).
     int skirt_cells = 2;
     /// Over 0: the sea's radius, which its top keeps in chunks of cells at
     /// least sea_cell_m thick (see the top of this header).

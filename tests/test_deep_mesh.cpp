@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <thread>
@@ -602,6 +603,28 @@ TEST_CASE(deep_mesh_of_the_terrain) {
                 CHECK(halo.below[j] ==
                       static_cast<std::uint8_t>(terrain.material({under, (kChunkLayers - 1) * key.columns() + j})));
             }
+            // And the cells over and under those across, and beyond the corners.
+            const std::uint32_t last = (kChunkLayers - 1) * key.columns();
+            const auto in_group = [&](ChunkCell c, int groups, std::uint32_t local) {
+                c.key.group = static_cast<std::uint32_t>(static_cast<std::int64_t>(c.key.group) + groups);
+                c.local += local;
+                return static_cast<std::uint8_t>(terrain.material(c));
+            };
+            CHECK(halo.sides_above.size() == halo.across.size() && halo.sides_below.size() == halo.across.size());
+            for (std::size_t i = 0; i < halo.across.size(); i += 5) {
+                CHECK(halo.sides_above[i] == in_group(halo.across[i], 1, 0));
+                CHECK(halo.sides_below[i] == in_group(halo.across[i], -1, last));
+            }
+            CHECK(halo.beyond.size() == 4u);
+            for (const ChunkHalo::Beyond& beyond : halo.beyond) {
+                CHECK(beyond.cell == cell_beyond(ball, key, beyond.corner));
+                CHECK(beyond.contents.size() == g.layers() + 2u);
+                CHECK(beyond.contents.front() == in_group(beyond.cell, -1, last));
+                CHECK(beyond.contents.back() == in_group(beyond.cell, 1, 0));
+                for (std::uint32_t l = 0; l < g.layers(); ++l) {
+                    CHECK(beyond.contents[l + 1] == in_group(beyond.cell, 0, l * key.columns()));
+                }
+            }
             const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
             CHECK(faces_its_normals(mesh));
             // The faces where contents meet (and skirts).
@@ -637,8 +660,192 @@ TEST_CASE(deep_mesh_packs_cells_and_vertices) {
     for (const Vec3& n : random_directions(50, 46)) {
         const ChunkVertex v{{}, ChunkVertex::pack(n, 201)};
         CHECK(v.contents() == 201);
-        CHECK((v.normal() - n).length() < 0.02);
+        CHECK((v.normal() - n).length() < 0.005);
+        CHECK(v.occlusion() == 0);
+        for (int k = 0; k <= kMostSkirtCells; ++k) {
+            for (std::uint8_t o = 0; o <= kMostOcclusion; ++o) {
+                const ChunkVertex w{{}, ChunkVertex::pack(n / (1.0 + k), 7, o)};
+                CHECK(w.occlusion() == o && w.contents() == 7);
+                CHECK_NEAR(w.normal().length(), 1.0 / (1.0 + k), 1e-12);
+                CHECK((w.normal() * (1.0 + k) - n).length() < 0.005);
+            }
+        }
     }
+    // Along the axes, to the bit.
+    for (const Vec3& n : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}}) {
+        CHECK((ChunkVertex{{}, ChunkVertex::pack(n, 0)}.normal() - n).length() == 0.0);
+    }
+}
+
+TEST_CASE(deep_mesh_touches_the_chunks_around) {
+    const DeepBall ball({.radius = kEarth, .depth = 45});
+    const ChunkKey key = ball.chunk_of(*ball.locate(Vec3{0.3, -0.2, 0.9}.normalized() * kEarth * 0.99));
+    const ChunkTopology& topology = chunk_topology(kChunkColumnDepth);
+    const std::uint32_t last = (kChunkLayers - 1) * key.columns();
+    // By how many of its sides are on the chunk's edge: none, one or two.
+    for (std::uint32_t j = 0; j < key.columns(); ++j) {
+        const auto sides = std::ranges::count(topology.neighbours[j], -1);
+        const std::size_t beside = sides == 0 ? 1u : sides == 1 ? 2u : 4u;
+        CHECK(chunks_touching(ball, {key, 5 * key.columns() + j}).size() == beside);
+        for (const std::uint32_t local : {j, last + j}) {
+            const std::vector<ChunkKey> chunks = chunks_touching(ball, {key, local});
+            CHECK(chunks.size() == 2 * beside && chunks.front() == key);
+            CHECK(std::set<ChunkKey>(chunks.begin(), chunks.end()).size() == chunks.size());
+        }
+    }
+    // Each corner's column touches back the chunk it is beyond.
+    for (int k = 0; k < 4; ++k) {
+        const std::optional<ChunkCell> beyond = cell_beyond(ball, key, k);
+        CHECK(beyond.has_value());
+        if (!beyond) continue;
+        const std::vector<ChunkKey> back = chunks_touching(ball, {beyond->key, beyond->local + 5 * key.columns()});
+        CHECK(back.size() == 4u && std::ranges::find(back, key) != back.end());
+    }
+    CHECK_THROWS(cell_beyond(ball, key, 4));
+    // Where three chunks meet, at the middle of an octant, there is none.
+    const ChunkKey three = ball.chunk_of(*ball.locate(Vec3{1.0, 1.0 + 1e-9, 1.0 + 2e-9}.normalized() * kEarth * 0.99));
+    int none = 0;
+    for (int k = 0; k < 4; ++k) none += cell_beyond(ball, three, k) ? 0 : 1;
+    CHECK(none == 1);
+}
+
+TEST_CASE(deep_mesh_occludes_the_corners) {
+    // A plain with a block on it: around its foot the ground's corners have
+    // one solid cell of the three, or two along its sides' ends; its walls'
+    // lower corners have the ground.
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    const ChunkGeometry g = small_chunk(ball, 0);
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
+    const std::uint32_t ground = 4;
+    const auto inside = [&](std::uint32_t j) { return std::ranges::count(topology.neighbours[j], -1) == 0; };
+    std::uint32_t block = columns / 2;
+    while (!inside(block)) ++block;
+    ChunkCells cells{g.key, 0, std::vector<std::uint8_t>(g.cell_count(), kAir)};
+    std::fill_n(cells.cells.begin(), std::size_t{ground} * columns, kRock);
+    ChunkHalo halo;
+    halo.above.assign(columns, kAir);
+    halo.below.assign(columns, kRock);
+    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
+        for (std::uint32_t l = 0; l < g.layers(); ++l) halo.sides.push_back(l < ground ? kRock : kAir);
+    }
+    const auto counts = [&](const ChunkMesh& mesh) {
+        std::array<int, 4> tops{}, walls{};
+        for (const ChunkVertex& v : mesh.vertices) {
+            const Vec3 at = mesh.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+            ++(dot(v.normal(), at.normalized()) > 0.9 ? tops : walls)[v.occlusion()];
+        }
+        return std::pair{tops, walls};
+    };
+    const auto plain = counts(build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0}));
+    CHECK(plain.first[0] == static_cast<int>(topology.corner_count) && plain.first[1] + plain.first[2] + plain.first[3] == 0);
+    cells.cells[std::size_t{ground} * columns + block] = kRock;
+    const ChunkMesh one = build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0});
+    const auto [tops, walls] = counts(one);
+    // The block's four corners on the ground, and its top's four, open.
+    CHECK(tops[1] == 4 && tops[2] == 0 && tops[3] == 0);
+    CHECK(tops[0] == static_cast<int>(topology.corner_count));
+    // Each wall's two lower corners have the ground under the two cells there.
+    CHECK(walls[2] == 8 && walls[0] == 8 && walls[1] + walls[3] == 0);
+    CHECK(faces_its_normals(one));
+    // A hole of a cell: its floor's corners are closed, the ground around open.
+    cells.cells[std::size_t{ground} * columns + block] = kAir;
+    cells.cells[std::size_t{ground - 1} * columns + block] = kAir;
+    const auto hole = counts(build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0}));
+    CHECK(hole.first[3] == 4 && hole.first[1] + hole.first[2] == 0);
+    // What is beyond the chunk's corner and over its sides counts too.
+    cells.cells[std::size_t{ground - 1} * columns + block] = kRock;
+    for (std::uint8_t k = 0; k < 4; ++k) {
+        ChunkHalo with = halo;
+        with.beyond.push_back({k, *cell_beyond(ball, g.key, k), std::vector<std::uint8_t>(g.layers() + 2, kAir)});
+        with.beyond.back().contents[ground + 1] = kRock;
+        const ChunkMesh mesh = build_chunk_mesh(g, cells, with, kinds(), {.skirt_cells = 0});
+        int dark = 0;
+        for (const ChunkVertex& v : mesh.vertices) {
+            if (v.occlusion() == 0) continue;
+            ++dark;
+            const Vec3 at = mesh.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+            CHECK((at.normalized() - g.quad.at[k]).length() < 1e-6 && v.occlusion() == 1);
+        }
+        CHECK(dark == 1);
+    }
+    ChunkHalo wrong = halo;
+    wrong.sides_above = {kAir};
+    CHECK_THROWS(build_chunk_mesh(g, cells, wrong, kinds()));
+    CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = kMostSkirtCells + 1}));
+}
+
+TEST_CASE(deep_mesh_occlusion_goes_on_across_chunks) {
+    // Chunks next to each other give the corners they share on their edges
+    // the same occlusion, with edits about a corner of theirs; and the one
+    // only touched there is made again as making it anew gives it.
+    static const DeepTerrain terrain(DeepBall({.radius = kEarth + 20'000.0, .depth = 45}), DeepTerrainParams{});
+    const DeepBall& ball = terrain.ball();
+    DeepEdits edits(terrain);
+    Vec3 dir;
+    for (const Vec3& d : random_directions(200, 47)) {
+        dir = d;
+        if (terrain.elevation(d, 0) > 200.0) break;
+    }
+    const auto ground_at = [&](const Vec3& d) { return terrain.sea_radius() + terrain.elevation(d, 0); };
+    const ChunkGeometry g = ball.geometry(ball.chunk_of(*ball.locate(dir * (ground_at(dir) - 2.0))));
+    const ChunkCell beyond = *cell_beyond(ball, g.key, 0);
+    std::vector<ChunkKey> keys;
+    for (ChunkKey key : chunks_touching(ball, {g.key, 5 * g.key.columns()})) {
+        for (const int up : {-1, 0, 1}) {
+            ChunkKey other = key;
+            other.group = static_cast<std::uint32_t>(static_cast<std::int64_t>(key.group) + up);
+            keys.push_back(other);
+        }
+    }
+    CHECK(keys.size() == 12u && std::ranges::find(keys, beyond.key) != keys.end());
+    ChunkStore store(terrain, &edits, {.threads = 3, .meshes = true});
+    store.request(keys);
+    store.wait_idle();
+    // A tower and a pit, in the column beyond the corner and in the chunk's.
+    const auto edit = [&](const ChunkCell& column, double from, double to, std::uint8_t contents) {
+        const int depth = column.key.cell_depth();
+        const Vec3 d = path_quad(column.key.base, depth,
+                                 (column.key.path << (depth - column.key.quad_depth())) | column.local).middle();
+        for (double h = from; h < to; h += 0.5) store.set(*ball.locate(d * (ground_at(d) + h)), contents);
+    };
+    edit(beyond, 0.0, 12.0, kRock);
+    edit({g.key, 0}, -6.0, 1.0, kAir);
+    store.wait_idle();
+    // By place and normal; the caps alone, as walls in a plane are not quite.
+    std::map<std::tuple<long, long, long, bool>, std::pair<ChunkKey, std::uint8_t>> corners;
+    int shared = 0, dark = 0;
+    for (const ChunkKey& key : keys) {
+        const std::shared_ptr<const ChunkMesh> mesh = store.find_mesh(key);
+        CHECK(mesh != nullptr);
+        if (!mesh) continue;
+        const ChunkGeometry its = ball.geometry(key);
+        ChunkHalo halo;
+        ChunkCells cells = terrain.generate(its, halo);
+        edits.apply(cells);
+        edits.apply(halo, its);
+        ChunkMeshOptions options;
+        const std::vector<std::int32_t> under = sheltered_layers(terrain, its, cells, halo);
+        options.sheltered = under;
+        const ChunkMesh anew = build_chunk_mesh(its, cells, halo, kinds(), options);
+        CHECK(mesh->vertices.size() == anew.vertices.size() && mesh->opaque == anew.opaque);
+        for (std::size_t i = 0; i < std::min(mesh->vertices.size(), anew.vertices.size()); ++i) {
+            CHECK(mesh->vertices[i].packed == anew.vertices[i].packed);
+        }
+        for (const ChunkVertex& v : mesh->vertices) {
+            const Vec3 at = mesh->origin + Vec3{v.position[0], v.position[1], v.position[2]};
+            const double up = dot(v.normal(), at.normalized());
+            if (std::abs(up) < 0.99 || !is_solid(kinds()[v.contents() >= kShelteredMark ? kRock : v.contents()])) continue;
+            const Vec3 from = (at - g.origin) * 20.0;
+            const auto [it, added] = corners.try_emplace(
+                {std::lround(from.x), std::lround(from.y), std::lround(from.z), up > 0.0}, key, v.occlusion());
+            if (added || it->second.first == key) continue;
+            ++shared;
+            dark += v.occlusion() > 0 ? 1 : 0;
+            CHECK(it->second.second == v.occlusion());
+        }
+    }
+    CHECK(shared > 100 && dark > 0);
 }
 
 TEST_CASE(chunk_store_meshes_and_meshes_again) {

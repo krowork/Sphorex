@@ -17,7 +17,8 @@
 // edits), and take_ready() tells of the meshes instead. An edit changes the
 // cells at once and has the meshes it touches made again on the threads,
 // before any new chunk: those of the chunks of the cells it changed, and of
-// their neighbours where those cells are on a chunk's edge. Until then,
+// those around them, over their edges and corners too, where those cells are
+// on a chunk's edge (chunks_touching()). Until then,
 // find_mesh() gives the mesh as it was.
 #pragma once
 

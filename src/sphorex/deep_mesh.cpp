@@ -31,6 +31,12 @@ ChunkCell across(const ChunkKey& key, std::uint32_t column, std::uint32_t layer,
     return out;
 }
 
+/// The column of a chunk of so many at the corner k of its quad.
+std::uint32_t corner_column(std::uint32_t columns, std::uint32_t k) {
+    // The same digit all along its path.
+    return static_cast<std::uint32_t>(quad_digit(k)) * ((columns - 1) / 3);
+}
+
 using VertexKey = std::array<std::uint64_t, 3>;
 
 VertexKey key_of(const Vec3& v) {
@@ -80,6 +86,23 @@ ChunkTopology make_topology(int column_depths) {
             }
         }
     }
+    // Around a corner, the column that has it as its corner k is the k-th; the
+    // one across an edge e has the edge's ends as its corners e - 1 and e + 2.
+    out.around.resize(out.corner_count);
+    const auto count = static_cast<std::uint32_t>(columns.size());
+    for (std::uint32_t j = 0; j < count; ++j) {
+        for (std::size_t k = 0; k < 4; ++k) out.around[out.corners[j][k]][k] = j;
+    }
+    for (std::uint32_t i = 0; i < out.borders.size(); ++i) {
+        const auto [j, e] = out.borders[i];
+        const std::size_t edge = e;
+        out.around[out.corners[j][edge]][(edge + 3) % 4] = count + i;
+        out.around[out.corners[j][(edge + 1) % 4]][(edge + 2) % 4] = count + i;
+    }
+    for (std::uint32_t k = 0; k < 4; ++k) {
+        const std::uint32_t j = corner_column(count, k);
+        out.around[out.corners[j][k]][(k + 2) % 4] = count + static_cast<std::uint32_t>(out.borders.size()) + k;
+    }
     return out;
 }
 
@@ -88,6 +111,16 @@ struct Face {
     std::uint8_t contents;  ///< the stronger cell's, which it carries
     bool forward;           ///< it faces from the chunk's cell to the other
 };
+
+/// How occluded each corner of a face is.
+using Occlusion = std::array<std::uint8_t, 4>;
+
+/// How occluded the corner of a face is, by which of the four cells around it
+/// on the side the face looks to are solid, in turn (the face's own is not).
+std::uint8_t occlusion_of(bool a, bool b, bool c, bool d) {
+    if ((a && c) || (b && d)) return kMostOcclusion;
+    return static_cast<std::uint8_t>(int{a} + int{b} + int{c} + int{d});
+}
 
 /// Adds the faces to a mesh.
 class FaceWriter {
@@ -116,14 +149,21 @@ public:
     /// its corners shared with the others there facing the same way. Those
     /// over the cells go into the list as they come, those under them after
     /// them all (end_caps()).
-    void cap(const SphericalQuad& quad, std::uint32_t layer, double r, bool up, std::uint8_t contents) {
+    void cap(const SphericalQuad& quad, std::uint32_t layer, double r, bool up, std::uint8_t contents,
+             const Occlusion& occlusion) {
         std::array<std::uint32_t, 4> at{};
-        for (std::size_t k = 0; k < 4; ++k) at[k] = corner(quad.at[k], layer, r, up, contents);
+        for (std::size_t k = 0; k < 4; ++k) at[k] = corner(quad.at[k], layer, r, up, contents, occlusion[k]);
         const bool translucent = kinds_[contents] == ContentKind::Translucent;
         std::vector<std::uint32_t>& list = up ? list_of(contents) : under_[translucent ? 1 : 0];
         ChunkMesh::Caps& caps = translucent ? mesh_.translucent_caps : mesh_.opaque_caps;
-        // Its two triangles: from the corner at the apex of each, on.
-        for (const std::size_t a : {std::size_t{quad.apex}, std::size_t{quad.apex} + 2}) {
+        // Its two triangles: from the corner at the apex of each, on; from the
+        // other two if those are the more occluded.
+        const std::size_t apex = quad.apex;
+        const std::size_t from =
+            occlusion[apex] + occlusion[(apex + 2) % 4] < occlusion[(apex + 1) % 4] + occlusion[(apex + 3) % 4]
+                ? apex + 1
+                : apex;
+        for (const std::size_t a : {from % 4, (from + 2) % 4}) {
             const std::size_t b = (a + 1) % 4, c = (a + 3) % 4;
             // The corners run counter-clockwise from outside.
             list.insert(list.end(), {at[a], at[up ? b : c], at[up ? c : b]});
@@ -147,23 +187,25 @@ public:
     }
 
     /// A wall through 4 points, facing `towards` (unit).
-    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
-        wall(points, towards, contents, {towards, towards, towards, towards});
+    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents,
+              const Occlusion& occlusion) {
+        wall(points, towards, contents, {towards, towards, towards, towards}, occlusion);
     }
     /// A skirt's wall, lit and coloured as the top of the ground over it, at
     /// the radius `top`: its normals straight up, as long as ChunkVertex says.
-    void skirt(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents, double top, double cell) {
+    void skirt(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents, double top, double cell,
+               const Occlusion& occlusion) {
         std::array<Vec3, 4> normals{};
         for (std::size_t i = 0; i < points.size(); ++i) {
             const double r = points[i].length();
             normals[i] = points[i] / r / (1.0 + std::max(0.0, std::round((top - r) / cell)));
         }
-        wall(points, towards, contents, normals);
+        wall(points, towards, contents, normals, occlusion);
     }
     /// A step's wall, lit as a top: its normals straight up, of unit length.
     void step(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
         wall(points, towards, contents,
-             {points[0].normalized(), points[1].normalized(), points[2].normalized(), points[3].normalized()});
+             {points[0].normalized(), points[1].normalized(), points[2].normalized(), points[3].normalized()}, {});
     }
 
     /// Puts the opaque walls after the caps, group by group, and tells of
@@ -193,13 +235,13 @@ public:
 
 private:
     void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents,
-              const std::array<Vec3, 4>& normals) {
+              const std::array<Vec3, 4>& normals, const Occlusion& occlusion) {
         // A corner the same to the bit as one of another wall's (the next
         // along the edge, or over or under it) is that one: the GPU shades
         // it once.
         std::array<std::uint32_t, 4> at{};
         for (std::size_t i = 0; i < points.size(); ++i) {
-            const ChunkVertex v{position(points[i]), ChunkVertex::pack(normals[i], contents)};
+            const ChunkVertex v{position(points[i]), ChunkVertex::pack(normals[i], contents, occlusion[i])};
             const auto [it, added] =
                 wall_corners_.try_emplace(v, static_cast<std::uint32_t>(mesh_.vertices.size()));
             if (added) mesh_.vertices.push_back(v);
@@ -218,8 +260,10 @@ private:
             list = &wall_lists_[k];
             wall_facings_[k].push_back(towards);
         }
-        for (std::size_t k = 1; k <= 2; ++k) {
-            list->insert(list->end(), {at[0], at[flip ? k + 1 : k], at[flip ? k : k + 1]});
+        const std::size_t from = occlusion[1] + occlusion[3] < occlusion[0] + occlusion[2] ? 1 : 0;
+        for (std::size_t k = from + 1; k <= from + 2; ++k) {
+            const std::uint32_t b = at[k], c = at[(k + 1) % 4];
+            list->insert(list->end(), {at[from], flip ? c : b, flip ? b : c});
         }
     }
 
@@ -245,6 +289,7 @@ private:
         VertexKey dir;
         std::uint32_t layer;
         std::uint16_t contents;
+        std::uint8_t occlusion;
         bool up;
         bool operator==(const CornerKey&) const = default;
     };
@@ -253,7 +298,7 @@ private:
             std::uint64_t h = k.dir[0] * 0x9E3779B97F4A7C15ull;
             h ^= (k.dir[1] + 0x632BE59BD9B4E019ull + (h << 6) + (h >> 2));
             h ^= (k.dir[2] + 0x85EBCA77C2B2AE63ull + (h << 6) + (h >> 2));
-            h ^= (std::uint64_t{k.layer} << 17) ^ (std::uint64_t{k.contents} << 1) ^ (k.up ? 1u : 0u);
+            h ^= (std::uint64_t{k.occlusion} << 40) ^ (std::uint64_t{k.layer} << 17) ^ (std::uint64_t{k.contents} << 1) ^ (k.up ? 1u : 0u);
             return static_cast<std::size_t>(h * 0xFF51AFD7ED558CCDull);
         }
     };
@@ -263,12 +308,13 @@ private:
         return {static_cast<float>(local.x), static_cast<float>(local.y), static_cast<float>(local.z)};
     }
 
-    std::uint32_t corner(const Vec3& dir, std::uint32_t layer, double r, bool up, std::uint8_t contents) {
+    std::uint32_t corner(const Vec3& dir, std::uint32_t layer, double r, bool up, std::uint8_t contents,
+                         std::uint8_t occlusion) {
         const auto [it, added] =
-            corners_.try_emplace(CornerKey{key_of(dir), layer, contents, up}, static_cast<std::uint32_t>(0));
+            corners_.try_emplace(CornerKey{key_of(dir), layer, contents, occlusion, up}, static_cast<std::uint32_t>(0));
         if (added) {
             it->second = static_cast<std::uint32_t>(mesh_.vertices.size());
-            mesh_.vertices.push_back({position(dir * r), ChunkVertex::pack(up ? dir : -dir, contents)});
+            mesh_.vertices.push_back({position(dir * r), ChunkVertex::pack(up ? dir : -dir, contents, occlusion)});
         }
         return it->second;
     }
@@ -332,6 +378,89 @@ struct MeshInput {
     }
 };
 
+/// How occluded the corners of the opaque faces are, by the cells of the chunk
+/// and around it (see Occlusion at the top of deep_mesh.hpp).
+class Occluders {
+public:
+    explicit Occluders(const MeshInput& in) : in_(in) {}
+
+    /// Of a column's cap, whose open side is the layer `open` (-1: under the
+    /// chunk; its layers: over it).
+    [[nodiscard]] Occlusion cap(std::uint32_t column, std::int64_t open) {
+        const std::uint8_t* row = this->row(open);
+        Occlusion out{};
+        for (std::size_t k = 0; k < 4; ++k) {
+            const std::array<std::uint32_t, 4>& around = in_.topology.around[in_.topology.corners[column][k]];
+            out[k] = occlusion_of(row[around[0]] != 0, row[around[1]] != 0, row[around[2]] != 0, row[around[3]] != 0);
+        }
+        return out;
+    }
+
+    /// Of a wall on an edge of a column, in a layer, facing out of the column
+    /// or into it; in the order of wall_points().
+    [[nodiscard]] Occlusion wall(std::uint32_t column, std::size_t edge, std::uint32_t layer, bool out_of_it) {
+        const std::array<std::uint32_t, 4>& corners = in_.topology.corners[column];
+        const std::array<std::uint32_t, 4>& first = in_.topology.around[corners[edge]];
+        const std::array<std::uint32_t, 4>& last = in_.topology.around[corners[(edge + 1) % 4]];
+        // At each end, the open column and the next one on its side of the wall.
+        const std::array<std::uint32_t, 2> u = out_of_it ? std::array{first[(edge + 3) % 4], first[(edge + 2) % 4]}
+                                                         : std::array{first[edge], first[(edge + 1) % 4]};
+        const std::array<std::uint32_t, 2> v = out_of_it ? std::array{last[(edge + 2) % 4], last[(edge + 3) % 4]}
+                                                         : std::array{last[(edge + 1) % 4], last[edge]};
+        const std::uint8_t* at = row(layer);
+        const std::uint8_t* under = row(std::int64_t{layer} - 1);
+        const std::uint8_t* over = row(std::int64_t{layer} + 1);
+        const auto corner = [at](const std::array<std::uint32_t, 2>& two, const std::uint8_t* next) {
+            return occlusion_of(at[two[0]] != 0, next[two[0]] != 0, next[two[1]] != 0, at[two[1]] != 0);
+        };
+        return {corner(u, under), corner(v, under), corner(v, over), corner(u, over)};
+    }
+
+private:
+    /// Of a layer, whether each column is solid: the chunk's, those across its
+    /// edges and those beyond its corners (ChunkTopology::around).
+    const std::uint8_t* row(std::int64_t layer) {
+        if (solid_.empty()) fill();
+        return solid_.data() + static_cast<std::size_t>(layer + 1) * width_;
+    }
+
+    /// Made for the first opaque face: the clouds have none.
+    void fill() {
+        const std::size_t borders = in_.topology.borders.size();
+        const std::size_t layers = in_.layers;
+        width_ = in_.columns + borders + 4;
+        solid_.assign((layers + 2) * width_, 0);
+        const auto solid = [&](std::uint8_t contents) {
+            return static_cast<std::uint8_t>(is_solid(in_.kinds[contents]) ? 1 : 0);
+        };
+        const auto put = [&](const std::vector<std::uint8_t>& from, std::size_t row, std::size_t first) {
+            std::ranges::transform(from, solid_.begin() + static_cast<std::ptrdiff_t>(row * width_ + first), solid);
+        };
+        put(in_.halo.below, 0, 0);
+        put(in_.halo.sides_below, 0, in_.columns);
+        put(in_.halo.above, layers + 1, 0);
+        put(in_.halo.sides_above, layers + 1, in_.columns);
+        for (std::uint32_t l = 0; l < in_.layers; ++l) {
+            std::uint8_t* out = solid_.data() + (std::size_t{l} + 1) * width_;
+            if (in_.flat[l]) {
+                std::fill_n(out, in_.columns, solid(in_.at(l, 0)));
+            } else {
+                std::transform(in_.row(l), in_.row(l) + in_.columns, out, solid);
+            }
+            for (std::size_t i = 0; i < borders; ++i) out[in_.columns + i] = solid(in_.halo.sides[i * layers + l]);
+        }
+        for (const ChunkHalo::Beyond& beyond : in_.halo.beyond) {
+            for (std::size_t l = 0; l < layers + 2; ++l) {
+                solid_[l * width_ + in_.columns + borders + beyond.corner] = solid(beyond.contents[l]);
+            }
+        }
+    }
+
+    const MeshInput& in_;
+    std::size_t width_ = 0;
+    std::vector<std::uint8_t> solid_;
+};
+
 /// Layers all of one content, which are most.
 std::vector<bool> flat_layers(const ChunkCells& cells, std::uint32_t columns, std::uint32_t layers) {
     std::vector<bool> flat(layers, true);
@@ -378,7 +507,7 @@ bool all_one(const ChunkCells& cells, const ChunkHalo& halo) {
 }
 
 /// Under and over the cells: caps, layer by layer (as the cells lie).
-void add_caps(const MeshInput& in, FaceWriter& writer) {
+void add_caps(const MeshInput& in, FaceWriter& writer, Occluders& occluders) {
     for (std::uint32_t l = 0; l <= in.layers; ++l) {
         if (l > 0 && l < in.layers &&
             (in.cells.is_uniform() || (in.flat[l - 1] && in.flat[l] && in.at(l - 1, 0) == in.at(l, 0)))) {
@@ -388,27 +517,32 @@ void add_caps(const MeshInput& in, FaceWriter& writer) {
         for (std::uint32_t j = 0; j < in.columns; ++j) {
             // From the cell under the boundary to the one over it.
             std::optional<Face> f;
+            bool closes = false;
             if (l == 0) {
                 if (in.halo.below.empty()) continue;
                 f = writer.between(in.at(0, j), in.halo.below[j], true);
+                closes = !f;
                 if (!f) f = in.closing(0, j);
                 if (f) f->forward = !f->forward;  // ours is over it
             } else if (l == in.layers) {
                 if (in.halo.above.empty()) continue;
                 f = writer.between(in.at(l - 1, j), in.halo.above[j], true);
+                closes = !f;
                 if (!f) f = in.closing(l - 1, j);
             } else {
                 f = writer.between(in.at(l - 1, j), in.at(l, j), false);
             }
             if (!f) continue;
             const std::uint8_t contents = f->forward ? in.marked(f->contents, std::int64_t{l} - 1, j) : f->contents;
-            writer.cap(in.g.columns[j], l, r, f->forward, contents);
+            const bool occluded = !closes && is_solid(in.kinds[contents]);
+            writer.cap(in.g.columns[j], l, r, f->forward, contents,
+                       occluded ? occluders.cap(j, std::int64_t{l} - (f->forward ? 0 : 1)) : Occlusion{});
         }
     }
 }
 
 /// Walls between the columns of the chunk, each once, layer by layer.
-void add_inner_walls(const MeshInput& in, FaceWriter& writer) {
+void add_inner_walls(const MeshInput& in, FaceWriter& writer, Occluders& occluders) {
     std::vector<Vec3> outs;
     outs.reserve(in.topology.inner.size());
     for (const auto& [j, e, n] : in.topology.inner) {
@@ -424,7 +558,8 @@ void add_inner_walls(const MeshInput& in, FaceWriter& writer) {
             if (const auto f = writer.between(row[j], row[n], false)) {
                 const auto [u, v] = in.g.columns[j].edge(e);
                 writer.wall(wall_points(u, v, in.g.radii[l], in.g.radii[l + 1]), f->forward ? outs[i] : -outs[i],
-                            f->contents);
+                            f->contents,
+                            is_solid(in.kinds[f->contents]) ? occluders.wall(j, e, l, f->forward) : Occlusion{});
             }
         }
     }
@@ -432,7 +567,8 @@ void add_inner_walls(const MeshInput& in, FaceWriter& writer) {
 
 /// Walls on the chunk's edge and, `skirt_cells` down from the top of the
 /// ground, the skirts, border by border.
-void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& kinds, int skirt_cells) {
+void add_borders(const MeshInput& in, FaceWriter& writer, Occluders& occluders, const ContentKinds& kinds,
+                 int skirt_cells) {
     const auto opaque = [&](std::uint8_t c) { return is_solid(kinds[c]); };
     const std::uint32_t layers = in.layers;
     for (std::size_t i = 0; i < in.topology.borders.size(); ++i) {
@@ -443,12 +579,15 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
         const auto wall = [&](std::uint32_t l) { return wall_points(u, v, in.g.radii[l], in.g.radii[l + 1]); };
         for (std::uint32_t l = 0; l < layers; ++l) {
             auto f = writer.between(in.at(l, j), side(l), true);
+            const bool closes = !f;
             if (!f) f = in.closing(l, j);
             if (f) {
                 if (!in.halo.steps.empty() && in.halo.steps[i * layers + l] != 0) {
                     writer.step(wall(l), f->forward ? out : -out, f->contents);
                 } else {
-                    writer.wall(wall(l), f->forward ? out : -out, f->contents);
+                    const bool occluded = !closes && opaque(f->contents);
+                    writer.wall(wall(l), f->forward ? out : -out, f->contents,
+                                occluded ? occluders.wall(j, e, l, f->forward) : Occlusion{});
                 }
             }
         }
@@ -465,11 +604,13 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
             const std::int64_t lowest = std::max<std::int64_t>(0, std::int64_t{l} + 1 - skirt_cells);
             const std::uint8_t contents = in.marked(in.at(l, j), l, j);
             const double cell = in.g.radii[1] - in.g.radii[0];
+            const Occlusion top = occluders.cap(j, std::int64_t{l} + 1);
+            const std::uint8_t first = top[e], last = top[(std::size_t{e} + 1) % 4];
             for (std::int64_t k = l; k >= lowest; --k) {
                 const auto layer = static_cast<std::uint32_t>(k);
                 // Where the cell across is not opaque there is a wall already.
                 if (!opaque(in.at(layer, j)) || !opaque(side(layer))) break;
-                writer.skirt(wall(layer), out, contents, in.g.radii[l + 1], cell);
+                writer.skirt(wall(layer), out, contents, in.g.radii[l + 1], cell, {first, last, last, first});
             }
         }
     }
@@ -609,6 +750,10 @@ void lean_rivers(const ChunkGeometry& g, const ChunkTopology& topology, const st
     }
 }
 
+/// What 1 is of a coordinate of a normal packed in ten bits, from -1: 0 is one
+/// of its values, for the normals along the axes to be exact.
+constexpr double kHalfTenBits = 511.0;
+
 /// The mesh's reach_m, lowest_m and highest_m, from its vertices.
 void measure(ChunkMesh& mesh) {
     if (mesh.vertices.empty()) return;
@@ -629,18 +774,34 @@ void measure(ChunkMesh& mesh) {
 
 }  // namespace
 
-std::uint32_t ChunkVertex::pack(const Vec3& n, std::uint8_t contents) noexcept {
-    const auto byte = [](double v) {
-        return static_cast<std::uint32_t>(static_cast<std::uint8_t>(static_cast<std::int8_t>(std::lround(std::clamp(v, -1.0, 1.0) * 127.0))));
+std::uint32_t ChunkVertex::pack(const Vec3& n, std::uint8_t contents, std::uint8_t occlusion) noexcept {
+    // Onto the octahedron |x| + |y| + |z| = 1, its lower half folded out.
+    const double sum = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
+    double x = sum > 0.0 ? n.x / sum : 0.0, y = sum > 0.0 ? n.y / sum : 0.0;
+    if (n.z < 0.0) {
+        const double folded = (1.0 - std::abs(y)) * (x < 0.0 ? -1.0 : 1.0);
+        y = (1.0 - std::abs(x)) * (y < 0.0 ? -1.0 : 1.0);
+        x = folded;
+    }
+    const auto ten_bits = [](double v) {
+        return static_cast<std::uint32_t>(std::lround((std::clamp(v, -1.0, 1.0) + 1.0) * kHalfTenBits));
     };
-    return byte(n.x) | (byte(n.y) << 8) | (byte(n.z) << 16) | (std::uint32_t{contents} << 24);
+    const double length = n.length();
+    const long under = length > 0.0 ? std::clamp(std::lround(1.0 / length - 1.0), 0L, long{kMostSkirtCells}) : 0L;
+    return ten_bits(x) | ten_bits(y) << 10 | static_cast<std::uint32_t>(under) << 20 |
+           std::uint32_t{std::min(occlusion, kMostOcclusion)} << 22 | std::uint32_t{contents} << 24;
 }
 
 Vec3 ChunkVertex::normal() const noexcept {
-    const auto value = [this](int shift) {
-        return static_cast<double>(static_cast<std::int8_t>(static_cast<std::uint8_t>((packed >> shift) & 0xFFu))) / 127.0;
-    };
-    return {value(0), value(8), value(16)};
+    const auto value = [this](int shift) { return static_cast<double>(packed >> shift & 0x3FFu) / kHalfTenBits - 1.0; };
+    double x = value(0), y = value(10);
+    const double z = 1.0 - std::abs(x) - std::abs(y);
+    if (z < 0.0) {
+        const double unfolded = (1.0 - std::abs(y)) * (x < 0.0 ? -1.0 : 1.0);
+        y = (1.0 - std::abs(x)) * (y < 0.0 ? -1.0 : 1.0);
+        x = unfolded;
+    }
+    return Vec3{x, y, z}.normalized() / (1.0 + static_cast<double>(packed >> 20 & 3u));
 }
 
 const ChunkTopology& chunk_topology(int column_depths) {
@@ -662,6 +823,62 @@ ChunkCell cell_across(const DeepBall& ball, const ChunkGeometry& g, std::uint32_
     require(ball.is_chunk(g.key) && column < g.key.columns() && edge >= 0 && edge < 4, "cell_across",
             "chunk, column or edge out of range");
     return across(g.key, column, 0, edge);
+}
+
+std::optional<ChunkCell> cell_beyond(const DeepBall& ball, const ChunkKey& key, int corner) {
+    require(ball.is_chunk(key) && corner >= 0 && corner < 4, "cell_beyond", "chunk or corner out of range");
+    const auto k = static_cast<std::uint32_t>(corner);
+    const std::uint32_t column = corner_column(key.columns(), k);
+    // Across the edge that begins at the corner, then across the next one
+    // around it: there it is the end of the edge come in by.
+    const int depth = key.cell_depth();
+    const int bits = depth - key.quad_depth();
+    const QuadAcross next = quad_across({key.base, (key.path << bits) | column}, depth, corner);
+    const QuadPath there = quad_across(next.quad, depth, (next.edge + 1) % 4).quad;
+    ChunkCell out{key, static_cast<std::uint32_t>(there.path & (key.columns() - 1))};
+    out.key.base = there.base;
+    out.key.path = there.path >> bits;
+    if (out == across(key, column, 0, (corner + 3) % 4)) return std::nullopt;
+    return out;
+}
+
+std::vector<ChunkKey> chunks_touching(const DeepBall& ball, const ChunkCell& cell) {
+    const ChunkKey& key = cell.key;
+    std::vector<ChunkKey> out{key};
+    const auto add = [&](const ChunkKey& k) {
+        if (std::ranges::find(out, k) == out.end()) out.push_back(k);
+    };
+    const std::uint32_t columns = key.columns();
+    const std::uint32_t column = cell.local % columns;
+    const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.quad_depth());
+    const std::array<std::int32_t, 4>& neighbours = topology.neighbours[column];
+    for (std::size_t e = 0; e < 4; ++e) {
+        if (neighbours[e] < 0) add(across(key, column, 0, static_cast<int>(e)).key);
+    }
+    if (out.size() > 1) {
+        for (std::uint32_t k = 0; k < 4; ++k) {
+            if (column != corner_column(columns, k)) continue;
+            if (const auto beyond = cell_beyond(ball, key, static_cast<int>(k))) add(beyond->key);
+        }
+    }
+    // And those over or under them, in its band.
+    const auto [first, end] = ball.cell_shells(cell);
+    const auto [band_first, band_end] = ball.band(key.depth);
+    const std::uint32_t layer = cell.local / columns;
+    const std::size_t beside = out.size();
+    for (std::size_t i = 0; i < beside; ++i) {
+        ChunkKey next = out[i];
+        if (layer == 0 && first > band_first) {
+            --next.group;
+            out.push_back(next);
+            ++next.group;
+        }
+        if (layer + 1 == kChunkLayers && end < band_end) {
+            ++next.group;
+            out.push_back(next);
+        }
+    }
+    return out;
 }
 
 std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& cell) {
@@ -737,7 +954,15 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
             "build_chunk_mesh", "the rivers' beds are not of the chunk's corners");
     require(std::ranges::all_of(halo.flows, [&](const RiverFlow& f) { return f.corner < topology.corner_count; }),
             "build_chunk_mesh", "the rivers' flows are not of the chunk's corners");
-    require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
+    require(options.skirt_cells >= 0 && options.skirt_cells <= kMostSkirtCells, "build_chunk_mesh",
+            "skirt_cells must be in [0, 3]");
+    for (const std::vector<std::uint8_t>* of : {&halo.sides_above, &halo.sides_below}) {
+        require(of->empty() || of->size() == topology.borders.size(), "build_chunk_mesh",
+                "the cells over or under the sides are not of the chunk's borders");
+    }
+    require(std::ranges::all_of(halo.beyond,
+                                [&](const ChunkHalo::Beyond& b) { return b.corner < 4 && b.contents.size() == layers + 2; }),
+            "build_chunk_mesh", "the cells beyond the corners are not of the chunk's");
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0 && options.sea_top >= 0.0, "build_chunk_mesh",
             "sea_radius, sea_cell_m and sea_top must be >= 0");
     require(options.sheltered.empty() || options.sheltered.size() == columns, "build_chunk_mesh",
@@ -749,14 +974,18 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     if (all_one(cells, halo)) return mesh;
     if (!options.sheltered.empty() &&
         (cells.uniform >= kShelteredMark || Unmarked::needed(cells.cells) || Unmarked::needed(halo.above) ||
-         Unmarked::needed(halo.below) || Unmarked::needed(halo.sides))) {
+         Unmarked::needed(halo.below) || Unmarked::needed(halo.sides) || Unmarked::needed(halo.sides_above) ||
+         Unmarked::needed(halo.sides_below) ||
+         std::ranges::any_of(halo.beyond, [](const ChunkHalo::Beyond& b) { return Unmarked::needed(b.contents); }))) {
         const Unmarked unmarked(given_kinds);
         ChunkCells own = cells;
         ChunkHalo around = halo;
         own.uniform = unmarked.to[own.uniform];
-        for (std::vector<std::uint8_t>* contents : {&own.cells, &around.above, &around.below, &around.sides}) {
+        for (std::vector<std::uint8_t>* contents : {&own.cells, &around.above, &around.below, &around.sides,
+                                                    &around.sides_above, &around.sides_below}) {
             unmarked.apply(*contents);
         }
+        for (ChunkHalo::Beyond& beyond : around.beyond) unmarked.apply(beyond.contents);
         ChunkMeshOptions as = options;
         as.water = unmarked.to[as.water];
         as.sea_ice = unmarked.to[as.sea_ice];
@@ -776,10 +1005,11 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     const Vec3 edge = outward(g.quad.at[0], g.quad.at[1]);
     const Vec3 ahead = (edge - up * dot(edge, up)).normalized();
     FaceWriter writer(mesh, kinds, up, ahead);
-    add_caps(in, writer);
+    Occluders occluders(in);
+    add_caps(in, writer, occluders);
     writer.end_caps();
-    add_inner_walls(in, writer);
-    add_borders(in, writer, kinds, options.skirt_cells);
+    add_inner_walls(in, writer, occluders);
+    add_borders(in, writer, occluders, kinds, options.skirt_cells);
     writer.end_walls();
     level_waters(g, topology, halo.still, kinds, options, mesh);
     raise_beds(g, topology, halo.beds, kinds, mesh);

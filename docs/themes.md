@@ -61,6 +61,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 | `light.tones` | How far the tones of a material are from its colour (0 to 1; 0: every cell of its colour) |
 | `light.patches` | How much the ground leans to one side or the other of its colour in wide patches (0 to 1; 0: not at all) |
 | `light.overhang` | The light left to a face that looks down (0 to 1) |
+| `light.corners` | What is left of the sky's light in the most closed corner between cells (0 to 1; 1: corners are no darker) |
 | `light.plants_on_walls` | How much of the plants' colour the walls of their layer have, over the soil's (0 to 1) |
 | `sound.wind`, `sound.rain`, `sound.river`, `sound.coast`, `sound.sea`, `sound.steps`, `sound.edits` (the cells taken away and put) | How loud each is (0 to 2; 1: as in `default`; 0: not heard) |
 

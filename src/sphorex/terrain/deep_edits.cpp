@@ -409,7 +409,10 @@ void DeepEdits::apply(ChunkHalo& halo, const ChunkGeometry& g) const {
     const std::uint32_t layers = g.layers();
     require(ball.is_chunk(key) && (halo.above.empty() || halo.above.size() == columns) &&
                 (halo.below.empty() || halo.below.size() == columns) &&
-                halo.sides.size() == halo.across.size() * layers,
+                halo.sides.size() == halo.across.size() * layers &&
+                (halo.sides_above.empty() || halo.sides_above.size() == halo.across.size()) &&
+                (halo.sides_below.empty() || halo.sides_below.size() == halo.across.size()) &&
+                std::ranges::all_of(halo.beyond, [&](const auto& b) { return b.contents.size() == layers + 2; }),
             "apply: the halo is not the chunk's");
     const std::lock_guard<std::mutex> lock(mutex_);
     const auto put = [&](const ChunkKey& k, std::uint32_t local, std::uint8_t& contents) {
@@ -434,6 +437,29 @@ void DeepEdits::apply(ChunkHalo& halo, const ChunkGeometry& g) const {
         for (std::uint32_t l = 0; l < layers; ++l) {
             put(across.key, across.local + l * across.key.columns(), halo.sides[i * layers + l]);
         }
+    }
+    // And over and under those, in the same band.
+    const bool has_over = g.end_shell < band_end, has_under = g.first_shell > band_first;
+    const auto put_over = [&](const ChunkCell& first, std::uint8_t& contents) {
+        ChunkKey over = first.key;
+        ++over.group;
+        put(over, first.local, contents);
+    };
+    const auto put_under = [&](const ChunkCell& first, std::uint8_t& contents) {
+        ChunkKey under = first.key;
+        --under.group;
+        put(under, (kChunkLayers - 1) * columns + first.local, contents);
+    };
+    for (std::size_t i = 0; i < halo.across.size(); ++i) {
+        if (has_over && !halo.sides_above.empty()) put_over(halo.across[i], halo.sides_above[i]);
+        if (has_under && !halo.sides_below.empty()) put_under(halo.across[i], halo.sides_below[i]);
+    }
+    for (ChunkHalo::Beyond& beyond : halo.beyond) {
+        if (has_under) put_under(beyond.cell, beyond.contents.front());
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            put(beyond.cell.key, beyond.cell.local + l * columns, beyond.contents[l + 1]);
+        }
+        if (has_over) put_over(beyond.cell, beyond.contents.back());
     }
 }
 

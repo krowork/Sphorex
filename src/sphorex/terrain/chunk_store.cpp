@@ -12,8 +12,11 @@ namespace sphorex::terrain {
 namespace {
 
 std::size_t bytes_of(const ChunkHalo& halo) noexcept {
+    std::size_t beyond = halo.beyond.capacity() * sizeof(ChunkHalo::Beyond);
+    for (const ChunkHalo::Beyond& b : halo.beyond) beyond += b.contents.capacity();
     return sizeof(ChunkHalo) + halo.above.capacity() + halo.below.capacity() + halo.sides.capacity() +
-           halo.steps.capacity() + halo.across.capacity() * sizeof(ChunkCell);
+           halo.sides_above.capacity() + halo.sides_below.capacity() + beyond + halo.steps.capacity() +
+           halo.across.capacity() * sizeof(ChunkCell);
 }
 
 /// A chunk's packed cells with some of them changed; nothing if they are so
@@ -498,11 +501,12 @@ std::vector<CellChange> ChunkStore::set(std::span<const CellEdit> edits) {
     }
     const std::size_t own = touched.size();
     if (config_.meshes) {
-        // A neighbour's halo holds the cells on its edge.
+        // The halos of the chunks it touches hold the cells on its edge, and
+        // the occlusion of their faces goes by them.
         std::unordered_set<ChunkKey> all(touched.begin(), touched.end());
         for (const CellChange& change : changes) {
-            for (const ChunkCell& next : neighbour_cells(ball, change.cell)) {
-                if (all.insert(next.key).second) touched.push_back(next.key);
+            for (const ChunkKey& next : chunks_touching(ball, change.cell)) {
+                if (all.insert(next).second) touched.push_back(next);
             }
         }
     }

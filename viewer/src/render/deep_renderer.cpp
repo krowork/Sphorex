@@ -179,6 +179,7 @@ void DeepRenderer::load_program() {
     u.sun_share = at("sunShare");
     u.grain_light = at("grainLight");
     u.overhang_light = at("overhangLight");
+    u.corner_light = at("cornerLight");
     u.plants_on_walls = at("plantsOnWalls");
     u.eye_foot = at("eyeFoot");
     u.eye_tall = at("eyeTall");
@@ -601,6 +602,7 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     seasons_.set(program_, season_uniforms_, light.t_days, view_.snow);
     program_.set(u.grain_light, Vector2{static_cast<float>(1.0 - 0.5 * lit.grain), static_cast<float>(lit.grain)});
     program_.set(u.overhang_light, lit.overhang);
+    program_.set(u.corner_light, lit.corners);
     program_.set(u.plants_on_walls, lit.plants_on_walls);
     program_.set(u.water_sigma, static_cast<float>(view_.water_sigma));
     program_.set(u.fresh_sigma, static_cast<float>(view_.fresh_sigma));

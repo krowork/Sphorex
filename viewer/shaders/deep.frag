@@ -42,6 +42,10 @@
 // the materials of one's own. Each cell near the eye is covered a little
 // sooner or later than those around it.
 //
+// In the corners of the ground less of the sky's light comes in: each vertex
+// tells how much of what is around it is solid (Occlusion in deep_mesh.hpp).
+// The sun's own light is its shadows' to take.
+//
 // Each writes too how far it is (seenDepth: as its depth, but of its true
 // distance), blended as its colour is, so that the clouds count by their
 // opacity over the ground behind them: what deep_blur.frag blurs by.
@@ -53,6 +57,7 @@ in vec3 up;
 in float elevation;
 in vec3 inCell;  // the columns and the layer of its chunk's grid (deep.vert)
 flat in float cellSeed;
+in float occluded;   // how much of what is around the corner hides the sky, 0 to 1 (deep_mesh.hpp)
 flat in int marked;  // the contents, marked if sheltered (deep_mesh.hpp)
 uniform int mode;
 uniform vec3 skyColor;
@@ -95,10 +100,14 @@ uniform vec2 skyLight;        // the light of the sky at night, and what the day
 uniform float sunShare;       // of the sun's
 uniform vec2 grainLight;      // of the darkest cell, and how much lighter one may be
 uniform float overhangLight;  // what is left to a face that looks down
+uniform float cornerLight;    // what is left of the sky's in the most occluded corner
 uniform float plantsOnWalls;  // the share of the plants on the walls of their layer
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
+// The corners of the cells are darkened whole up to here, and not from here on
+// (m): farther the cells are larger, and so would their shade be.
+const float kCornersM = 120.0, kCornersEndM = 300.0;
 const float kSnowSlope = 0.45, kSnowFlat = 0.75;  // the snow slides off what is steeper, and lies whole from here
 const float kLeafSnow = 0.75;   // of it that stays on the leaves
 const float kCloudClearM = 15.0;
@@ -428,7 +437,8 @@ void main() {
         }
         if (bared) base = mix(material_color(3, shares) * material_tone(3, bits, toned * toneShare, patched), base, plantsOnWalls);
         if (flatness < -0.7) base *= overhangLight;
-        color = base * grain * (sky + sunShare * sun);
+        float corner = occluded * (1.0 - smoothstep(kCornersM, kCornersEndM, dist));
+        color = base * grain * (sky * mix(1.0, cornerLight, corner) + sunShare * sun);
     } else {
         float behind = texture(opaqueDepth, gl_FragCoord.xy / screenSize).r;
         if (depth > behind) discard;

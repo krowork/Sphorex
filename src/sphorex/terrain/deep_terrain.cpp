@@ -442,6 +442,22 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
     const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
     halo.across.clear();
     halo.sides.resize(topology.borders.size() * layers);
+    halo.sides_above.assign(topology.borders.size(), 0);
+    halo.sides_below.assign(topology.borders.size(), 0);
+    halo.beyond.clear();
+    // Each column as the chunk's layers have it and, within its band, with the
+    // cell over them and the one under.
+    const auto [band_first, band_end] = ball_.band(g.key.depth);
+    const std::uint32_t has_under = g.first_shell > band_first ? 1 : 0, has_over = g.end_shell < band_end ? 1 : 0;
+    ChunkGeometry tall;
+    tall.key = g.key;
+    tall.cell_shells = g.cell_shells;
+    tall.first_shell = g.first_shell - has_under * g.cell_shells;
+    tall.end_shell = has_over != 0 ? std::min(g.end_shell + g.cell_shells, band_end) : g.end_shell;
+    if (has_under != 0) tall.radii.push_back(ball_.boundary(tall.first_shell));
+    tall.radii.insert(tall.radii.end(), g.radii.begin(), g.radii.end());
+    if (has_over != 0) tall.radii.push_back(ball_.boundary(tall.end_shell));
+    std::vector<std::uint8_t> cells(std::size_t{layers} + 2);
     // The ground at the chunk's corners on its edge, which the columns
     // across share, by their bits.
     std::unordered_map<VertexKey, std::array<double, 4>, DeepRelief::VertexHash> on_edge;
@@ -455,9 +471,8 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
     }
     const int octaves = detail_octaves(g.key.level);
     Walk walk;
-    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
-        const auto [j, e] = topology.borders[i];
-        const ChunkCell across = cell_across(ball_, g, j, e);
+    // Into `cells`: under the chunk's layers, in them and over them.
+    const auto sample = [&](const ChunkCell& across) {
         const SphericalQuad quad =
             walk_to(walk, across.key.base, g.key.cell_depth(),
                     (across.key.path << (g.key.cell_depth() - g.key.quad_depth())) | across.local);
@@ -486,11 +501,26 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
         ground.cave.lattice = &w.lattice;
         ground.rocks.cache = &w.rocks;
         const bool caves = w.caves && may_cave(ground);
-        halo.across.push_back(across);
-        column_cells(g, ground, caves, &halo.sides[i * layers], 1);
+        std::ranges::fill(cells, std::uint8_t{0});
+        std::uint8_t* const out = &cells[1 - has_under];
+        column_cells(tall, ground, caves, out, 1);
         if (cover_layer_ && g.key.level <= cover_layer_->coarsest_level()) {
-            cover_layer_->lay_across(g, across, quad, ground, pieces, &halo.sides[i * layers]);
+            cover_layer_->lay_across(tall, across, quad, ground, pieces, out);
         }
+    };
+    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
+        const auto [j, e] = topology.borders[i];
+        halo.across.push_back(cell_across(ball_, g, j, e));
+        sample(halo.across.back());
+        halo.sides_below[i] = cells.front();
+        std::copy_n(cells.begin() + 1, layers, halo.sides.begin() + static_cast<std::ptrdiff_t>(i * layers));
+        halo.sides_above[i] = cells.back();
+    }
+    for (std::uint8_t k = 0; k < 4; ++k) {
+        const std::optional<ChunkCell> beyond = cell_beyond(ball_, g.key, k);
+        if (!beyond) continue;
+        sample(*beyond);
+        halo.beyond.push_back({k, *beyond, cells});
     }
 }
 

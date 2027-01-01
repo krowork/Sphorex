@@ -11,7 +11,6 @@ namespace sphorex::viewer {
 
 namespace {
 
-constexpr int kByte = 0x1400;  // GL_BYTE, which rlgl does not name
 /// The buffers at first, and the least they grow by: some 8 million
 /// vertices and 24 million indices (the chunks kept are some 400 MB).
 constexpr std::size_t kFirstVertices = std::size_t{8} << 20;
@@ -59,9 +58,8 @@ void MeshArena::bind() {
     rlEnableVertexArray(array_);
     rlEnableVertexBuffer(vertices_.id);
     rlSetVertexAttribute(0, 3, RL_FLOAT, false, stride, 0);
-    rlSetVertexAttribute(1, 3, kByte, true, stride, 12);
-    rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, false, stride, 15);
-    for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
+    rlSetVertexAttribute(1, 4, RL_UNSIGNED_BYTE, false, stride, 12);
+    for (unsigned int location = 0; location < 2; ++location) rlEnableVertexAttribute(location);
     if (lists()) {
         // A row of chunks_ for each instance: each draw of the list picks its own.
         constexpr int row = sizeof(Chunk);

@@ -63,6 +63,7 @@ struct ThemeLight {
     double tones = 1.0;      ///< how far its tones are from its colour (0: none; cell_tones.hpp)
     double patches = 1.0;    ///< and the wide patches
     double overhang = 0.6;   ///< what is left to a face that looks down
+    double corners = 0.2;    ///< what is left of the sky's in the most closed corner (1: no darker)
     double plants_on_walls = 0.35;  ///< on the walls of a layer of plants, over the soil
 };
 

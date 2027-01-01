@@ -18,8 +18,7 @@
 // A skirt's vertices are as high as the top of the ground they hang from
 // (deep_mesh.hpp): k cells under it, their normals are 1 / (1 + k) long.
 layout(location = 0) in vec3 vertexPosition;
-layout(location = 1) in vec3 vertexNormal;
-layout(location = 2) in float vertexContents;
+layout(location = 1) in vec4 vertexPacked;  // ChunkVertex::packed, by bytes
 layout(location = 5) in vec4 chunkAcross;  // cellAcross
 layout(location = 6) in vec4 chunkAlong;   // cellAlong
 layout(location = 7) in vec3 chunkCutA;
@@ -52,6 +51,7 @@ uniform float movedCells;
 out vec3 inCell;  // columns and layer: between two whole numbers, those of a cell
 flat out float cellSeed;
 out float elevation;    // over the sea level, about (m)
+out float occluded;     // how much of what is around the corner hides the sky from it, 0 to 1
 flat out int marked;  // the contents, marked if sheltered (deep_mesh.hpp)
 flat out float overGround;  // groundOver, for deep.frag
 flat out float cellThick;   // the thickness of its cells (m)
@@ -66,8 +66,20 @@ const int kShelteredMark = 168;  // deep_mesh.hpp
 out float gl_ClipDistance[6];
 vec3 turn(vec3 v) { return v + 2.0 * cross(turned.xyz, cross(turned.xyz, v) + turned.w * v); }
 vec3 turnBack(vec3 v) { return v + 2.0 * cross(turned.xyz, cross(turned.xyz, v) - turned.w * v); }
+// ChunkVertex::normal(): the direction on the folded octahedron, 10 bits each
+// coordinate, then 2 bits for how many cells under its top a skirt's vertex is.
+vec3 unpack_normal(uint bits) {
+    vec2 p = vec2(float(bits & 1023u), float(bits >> 10 & 1023u)) / 511.0 - 1.0;
+    float z = 1.0 - abs(p.x) - abs(p.y);
+    if (z < 0.0) p = (1.0 - abs(p.yx)) * vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    return normalize(vec3(p, z)) / (1.0 + float(bits >> 20 & 3u));
+}
 const float kIntoCell = 0.25;  // of its thickness
 void main() {
+    uvec4 bytes = uvec4(vertexPacked + 0.5);
+    uint bits = bytes.x | bytes.y << 8 | bytes.z << 16;
+    vec3 vertexNormal = unpack_normal(bits);
+    occluded = float(bits >> 22 & 3u) / 3.0;
     // One of each two is 0: the sums are exact.
     rel = turn(vertexPosition) + (offset + chunkOffset);
     laid = vertexPosition + (offset + chunkOffset + fallen);
@@ -92,7 +104,7 @@ void main() {
     up = normalize(world);
     float height = length(world) - seaRadius;
     elevation = height + (1.0 / max(length(vertexNormal), 0.1) - 1.0) * cell;
-    marked = int(vertexContents + 0.5);
+    marked = int(bytes.w);
     vec4 away = cutAway + chunkCutAway;
     gl_ClipDistance[0] = dot(cutA + chunkCutA, rel) + away.x;
     gl_ClipDistance[1] = dot(cutB + chunkCutB, rel) + away.y;

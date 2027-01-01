@@ -358,6 +358,7 @@ private:
             {"light.sun", &theme_.light.sun},           {"light.grain", &theme_.light.grain},
             {"light.tones", &theme_.light.tones},       {"light.patches", &theme_.light.patches},
             {"light.overhang", &theme_.light.overhang}, {"light.plants_on_walls", &theme_.light.plants_on_walls},
+            {"light.corners", &theme_.light.corners},
         };
         for (const auto& [name, share] : shares) {
             if (key != name) continue;

@@ -372,6 +372,25 @@ TEST_CASE(deep_edits_go_in_the_halo) {
     for (const std::size_t k : set) expected.sides[k] = kBark;
     edits.apply(halo, g);
     CHECK(halo.sides == expected.sides && halo.above == expected.above && halo.below == expected.below);
+    // Over and under those across, and beyond the corners.
+    const std::uint32_t last = (kChunkLayers - 1) * key.columns();
+    const auto put = [&](ChunkCell cell, int groups, std::uint32_t local) {
+        cell.key.group = static_cast<std::uint32_t>(static_cast<std::int64_t>(cell.key.group) + groups);
+        cell.local += local;
+        edits.set(ball.first_cell(cell), kBark);
+    };
+    put(halo.across[3], 1, 0);
+    put(halo.across[8], -1, last);
+    expected.sides_above[3] = expected.sides_below[8] = kBark;
+    for (std::size_t i = 0; i < halo.beyond.size(); ++i) {
+        const std::size_t at = i == 0 ? 0 : i == 1 ? g.layers() + 1 : i;
+        put(halo.beyond[i].cell, i == 0 ? -1 : i == 1 ? 1 : 0,
+            i == 0 ? last : i == 1 ? 0 : static_cast<std::uint32_t>(i - 1) * key.columns());
+        expected.beyond[i].contents[at] = kBark;
+    }
+    edits.apply(halo, g);
+    CHECK(halo.sides_above == expected.sides_above && halo.sides_below == expected.sides_below);
+    CHECK(halo.beyond == expected.beyond);
 }
 
 TEST_CASE(deep_edits_refuse_a_broken_file) {

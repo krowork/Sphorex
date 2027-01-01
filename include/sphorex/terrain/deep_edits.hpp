@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -49,6 +50,8 @@
 #include <vector>
 
 namespace sphorex::terrain {
+
+class KnownTerrain;
 
 /// A cell of a level that an edit changed, and what it holds now.
 struct CellChange {
@@ -75,6 +78,7 @@ public:
     /// taken for this one.
     explicit DeepEdits(const DeepTerrain& terrain, std::filesystem::path directory = {});
 
+    ~DeepEdits();
     DeepEdits(const DeepEdits&) = delete;
     DeepEdits& operator=(const DeepEdits&) = delete;
 
@@ -131,7 +135,6 @@ private:
     [[nodiscard]] std::optional<Value> override_of(const ChunkCell& cell) const;
     /// The terrain's value of a cell.
     [[nodiscard]] Value terrain_value(const ChunkCell& cell) const;
-    [[nodiscard]] std::vector<Value> terrain_values(std::span<const ChunkCell> cells) const;
     [[nodiscard]] Value value_locked(const ChunkCell& cell, const Value& terrain) const;
     /// Keeps what a cell holds: an override, unless the terrain gives it.
     void store_locked(const ChunkCell& cell, const Value& value, const Value& terrain);
@@ -142,6 +145,7 @@ private:
     [[nodiscard]] Overrides read(const ChunkKey& key) const;
 
     const DeepTerrain& terrain_;
+    const std::unique_ptr<KnownTerrain> known_;  ///< the terrain's cells that set() asks for
     std::filesystem::path directory_;
     mutable std::mutex mutex_;
     mutable std::unordered_map<ChunkKey, Overrides> loaded_;

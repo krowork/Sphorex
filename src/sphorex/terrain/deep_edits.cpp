@@ -1,6 +1,7 @@
 #include "sphorex/terrain/deep_edits.hpp"
 #include "../detail.hpp"
 #include "../whole_files.hpp"
+#include "known_terrain.hpp"
 #include "volcano_key.hpp"
 
 #include <algorithm>
@@ -190,7 +191,7 @@ void write_file(const std::filesystem::path& path, const std::string& data) {
 }  // namespace
 
 DeepEdits::DeepEdits(const DeepTerrain& terrain, std::filesystem::path directory)
-    : terrain_(terrain), directory_(std::move(directory)) {
+    : terrain_(terrain), known_(std::make_unique<KnownTerrain>(terrain)), directory_(std::move(directory)) {
     if (directory_.empty()) return;
     std::error_code error;
     std::filesystem::create_directories(directory_, error);
@@ -216,6 +217,8 @@ DeepEdits::DeepEdits(const DeepTerrain& terrain, std::filesystem::path directory
         write_file(info, mine);
     }
 }
+
+DeepEdits::~DeepEdits() = default;
 
 std::filesystem::path DeepEdits::file_of(const ChunkKey& key) const { return directory_ / name_of(key); }
 
@@ -261,13 +264,6 @@ std::optional<DeepEdits::Value> DeepEdits::override_of(const ChunkCell& cell) co
 
 DeepEdits::Value DeepEdits::terrain_value(const ChunkCell& cell) const {
     return static_cast<std::uint8_t>(terrain_.material(cell));
-}
-
-std::vector<DeepEdits::Value> DeepEdits::terrain_values(std::span<const ChunkCell> cells) const {
-    std::vector<Value> out;
-    out.reserve(cells.size());
-    for (const DeepMaterial m : terrain_.materials(cells)) out.push_back(static_cast<std::uint8_t>(m));
-    return out;
 }
 
 DeepEdits::Value DeepEdits::value_locked(const ChunkCell& cell, const Value& terrain) const {
@@ -316,7 +312,7 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
         cells.push_back(ball.cell_of(edit.id));
         wanted.push_back(edit.contents);
     }
-    const std::vector<Value> terrain = terrain_values(cells);  // unlocked: it may take a while
+    const std::vector<Value> terrain = known_->values(cells);  // unlocked: it may take a while
     const std::lock_guard<std::mutex> lock(mutex_);
 
     std::vector<CellChange> changes;
@@ -334,7 +330,7 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
         std::ranges::sort(parents);
         parents.erase(std::ranges::unique(parents).begin(), parents.end());
         changed.clear();
-        const std::vector<Value> own = terrain_values(parents);
+        const std::vector<Value> own = known_->values(parents);
         std::vector<ChunkCell> children;  // of them all, and where each one's end
         std::vector<std::size_t> ends;
         for (const ChunkCell& parent : parents) {
@@ -342,15 +338,14 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
             children.insert(children.end(), its.begin(), its.end());
             ends.push_back(children.size());
         }
-        const std::vector<DeepMaterial> generated = terrain_.materials(children);
+        const std::vector<Value> generated = known_->values(children);
         std::size_t at = 0;
         for (std::size_t p = 0; p < parents.size(); ++p) {
             std::vector<std::uint8_t> with;
             std::vector<std::uint8_t> without;
             for (; at < ends[p]; ++at) {
-                const auto child_terrain = static_cast<std::uint8_t>(generated[at]);
-                with.push_back(override_of(children[at]).value_or(child_terrain));
-                without.push_back(child_terrain);
+                with.push_back(override_of(children[at]).value_or(generated[at]));
+                without.push_back(generated[at]);
             }
             // What most of its children hold; or the terrain's, if the
             // edits do not change that.

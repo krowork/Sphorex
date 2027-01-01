@@ -1,6 +1,7 @@
 // Tests of what stands on the ground of a deep planet: where it may, by its
 // seed and biome, and the same in a chunk, in its halo and cell by cell, at
 // every level.
+#include "../src/sphorex/terrain/known_terrain.hpp"
 #include "planet_fixtures.hpp"
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
@@ -884,6 +885,66 @@ TEST_CASE(ground_cover_stands_pieces_of_ones_own) {
 
 TEST_CASE(ground_cover_of_own_pieces_is_the_same_in_chunks_halos_and_cells) {
     check_chunks(planet(own_cover()), bare(), in_the_woods(2));
+}
+
+TEST_CASE(known_terrain_is_the_terrain_whatever_the_season) {
+    const auto leaves = std::make_shared<TreeLeaves>();
+    const auto ice = std::make_shared<SeaIce>();
+    const DeepTerrain terrain(
+        DeepBall({.radius = kEarthM + 20'000.0, .depth = 45}),
+        deep_terrain_params(PlanetConfig{}.tectonics, *models().climate_planet),
+        std::make_shared<const BiomeSurface>(climate_here()), {},
+        std::make_shared<const GroundCover>(climate_here(), GroundCoverParams{.seed = 1}, PieceCatalogue{}, leaves), {},
+        ice);
+    const DeepBall& ball = terrain.ball();
+    KnownTerrain known(terrain);
+    // Cells of every level about the tops of the trees, and of the sea's:
+    // few of some chunks, and more than are worked out alone of others.
+    std::mt19937 random(5);
+    std::vector<ChunkCell> cells;
+    std::vector<Vec3> places = land_of(surface::Biome::TemperateForest, 0.0, 10.0, 2);
+    CHECK(places.size() == 2);
+    for (const Vec3& dir : random_directions(200, 8)) {
+        if (terrain.elevation(dir, 0) > -200.0) continue;
+        places.push_back(dir);
+        break;
+    }
+    CHECK(places.size() == 3);
+    for (const Vec3& dir : places) {
+        const double ground = std::max(0.0, terrain.elevation(dir, 0));
+        for (int level = 0; level <= 4; ++level) {
+            const ChunkCell at = ball.cell_of(*ball.locate(dir * (terrain.sea_radius() + ground - 0.1)), level);
+            const std::size_t count = level % 2 == 0 ? 2 * KnownTerrain::most_alone(level) : KnownTerrain::most_alone(level) / 4;
+            for (std::size_t i = 0; i < count; ++i) {
+                cells.push_back({at.key, static_cast<std::uint32_t>(random() % ball.cell_count(at.key))});
+            }
+            cells.push_back(at);
+        }
+    }
+    std::ranges::shuffle(cells, random);
+    const auto check = [&] {
+        std::vector<std::uint8_t> expected;
+        for (const DeepMaterial m : terrain.materials(cells)) expected.push_back(static_cast<std::uint8_t>(m));
+        // A few at a time, all at once, and once known.
+        for (std::size_t i = 0; i < cells.size(); i += 7) {
+            const std::size_t n = std::min<std::size_t>(7, cells.size() - i);
+            const std::vector<std::uint8_t> some = known.values(std::span(cells).subspan(i, n));
+            CHECK(std::equal(some.begin(), some.end(), expected.begin() + static_cast<std::ptrdiff_t>(i)));
+        }
+        CHECK(known.values(cells) == expected);
+        CHECK(KnownTerrain(terrain).values(cells) == expected);
+        return expected;
+    };
+    const std::vector<std::uint8_t> summer = check();
+    leaves->set([](DeepMaterial, const Vec3&, double) { return 0.0; });
+    const std::vector<std::uint8_t> winter = check();
+    CHECK(winter != summer);
+    ice->set([](const Vec3&) { return 1.0; });
+    CHECK(check() != winter);
+    leaves->set({});
+    ice->set({});
+    CHECK(check() == summer);
+    CHECK(known.values({}).empty());
 }
 
 TEST_CASE(ground_cover_sheds_its_leaves_tree_by_tree_and_the_store_makes_it_again) {

@@ -161,6 +161,10 @@ private:
     /// Adds them to arena_'s list, with the chunk's offset from the eye, its
     /// cells' thickness and where it is cut, and counts them as drawn.
     void add_to_list(const InView& chunk, const Facing& faces, const DeepCamera& camera, float cell_m);
+    /// The tones of the cells on the GPU, as the theme has them.
+    void send_tones();
+    /// Where the cells of what is drawn next are, drawn one by one.
+    void set_grid(const CellGrid& grid) const;
     void resize(int width, int height);
 
     // The parts of draw(), in their order.
@@ -207,6 +211,7 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, fresh_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, own_textures = -1, sky_look = -1, haze = -1, ground_cell = -1;
+        int cell_across = -1, cell_along = -1, cell_fold = -1, tone_share = -1, moved_cells = -1, texture_share = -1;
         int fallen = -1, turned = -1, drawn_share = -1;
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1, leaves = -1, growing = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
@@ -217,6 +222,8 @@ private:
     Theme theme_;
     std::array<Vector3, kShaderColors> material_colors_;
     DeepTextures textures_;
+    GpuTexture tones_;  ///< of the cells of each material (tone_colors())
+    GpuTexture patches_;  ///< patch_texels()
     DeepSeasons seasons_;
     /// The up the textures are laid by: the eye's, held until it is kSteadyRad off.
     Vec3 steady_up_;

@@ -23,6 +23,9 @@ constexpr std::size_t kStagingBytes = std::size_t{48} << 20;
 constexpr unsigned int kChunkOffset = 13, kChunkCells = 14;
 /// And where it is cut: four normals, how far the eye is, and the heights.
 constexpr unsigned int kChunkCut = 7;
+/// And its grid of cells. Nothing here is drawn as a raylib's Mesh, whose second
+/// texture coordinates and indices these are.
+constexpr unsigned int kChunkAcross = 5, kChunkAlong = 6, kChunkFold = 15;
 
 }  // namespace
 
@@ -65,6 +68,9 @@ void MeshArena::bind() {
         rlEnableVertexBuffer(list_chunks_);
         rlSetVertexAttribute(kChunkOffset, 3, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, offset)));
         rlSetVertexAttribute(kChunkCells, 2, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, cell_m)));
+        rlSetVertexAttribute(kChunkAcross, 4, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, across)));
+        rlSetVertexAttribute(kChunkAlong, 4, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, along)));
+        rlSetVertexAttribute(kChunkFold, 4, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, fold)));
         constexpr int cut = static_cast<int>(offsetof(Chunk, cut));
         constexpr int three = 3 * sizeof(float);
         for (int i = 0; i < 4; ++i) {
@@ -74,7 +80,7 @@ void MeshArena::bind() {
         rlSetVertexAttribute(kChunkCut + 5, 2, RL_FLOAT, false, row,
                              cut + 4 * three + static_cast<int>(4 * sizeof(float)));
         for (const unsigned int location : {kChunkCut, kChunkCut + 1, kChunkCut + 2, kChunkCut + 3, kChunkCut + 4,
-                                            kChunkCut + 5, kChunkOffset, kChunkCells}) {
+                                            kChunkCut + 5, kChunkOffset, kChunkCells, kChunkAcross, kChunkAlong, kChunkFold}) {
             rlSetVertexAttributeDivisor(location, 1);
             rlEnableVertexAttribute(location);
         }

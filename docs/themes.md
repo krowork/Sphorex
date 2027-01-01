@@ -40,6 +40,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 |---|---|
 | `name` | What the panel calls it when it is chosen |
 | `material.<material>.color` | A colour |
+| `material.<material>.tones` | The colours its cells take near the eye, from one to four ([below](#tones)) |
 | `material.<material>.<season>.color` | A colour for `spring`, `summer`, `autumn` or `winter` ([below](#seasons)) |
 | `material.<leaves>.<season>.in_leaf` | The share of the trees of those leaves that have them then, 0 to 1 ([below](#seasons)) |
 | `material.<material>.texture` | A pattern or a picture ([below](#textures)) |
@@ -57,6 +58,8 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 | `light.night`, `light.day` | The light of the sky on the ground and the water (0 to 2) |
 | `light.sun` | The sun's, on the ground that faces it (0 to 2) |
 | `light.grain` | How much lighter a cell may be than another of its material (0 to 1; 0: all alike) |
+| `light.tones` | How far the tones of a material are from its colour (0 to 1; 0: every cell of its colour) |
+| `light.patches` | How much the ground leans to one side or the other of its colour in wide patches (0 to 1; 0: not at all) |
 | `light.overhang` | The light left to a face that looks down (0 to 1) |
 | `light.plants_on_walls` | How much of the plants' colour the walls of their layer have, over the soil's (0 to 1) |
 | `sound.wind`, `sound.rain`, `sound.river`, `sound.coast`, `sound.sea`, `sound.steps`, `sound.edits` (the cells taken away and put) | How loud each is (0 to 2; 1: as in `default`; 0: not heard) |
@@ -71,6 +74,24 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 `water` has one colour, all the year. Its texture, `waves` by default, is laid at three sizes, over 4, 32 and 256 m, on the sea, the rivers and the lakes.
 
 **The clouds** are `cirrus`, `cirrocumulus`, `cirrostratus`, `altocumulus`, `altostratus`, `nimbostratus`, `stratocumulus`, `stratus`, `cumulus` and `cumulonimbus`, and what falls from them, `rain` and `snow`.
+
+## Tones
+
+Near the eye the cells of a material are not all alike: each takes one of a few tones close to its colour, always the same one, and the ground leans to one side or the other in patches some metres wide, as grass that dries here and there. A theme may give a material its own tones, from one to four colours one after another:
+
+```
+material.needles.tones = 0.08 0.24 0.16  0.13 0.30 0.16  0.09 0.28 0.23  0.14 0.26 0.15
+material.rock.tones = 0.45 0.43 0.40   # a single one: every cell alike
+```
+
+- Each is as likely as the others: to have one more often, write it twice.
+- Without a `color`, the material's is the mean of its tones. With one, the tones only say how each cell differs from the others: the colour stays as it is given, and so do those of the seasons.
+- A material without tones has some that go with its texture: leaves and grass darker, yellower, bluer and a touch of brown; stone and soil lighter and darker; snow and ice hardly any.
+- A material with a picture for texture has hardly any either, unless the theme gives them: its picture has its own colours.
+- They fade out from 100 to 250 m, or where a cell is hardly a pixel, and the patches from 150 to 600 m. Farther, a material has only its colour.
+- They are whole in cells up to 0.25 m thick, and fainter in larger ones (about a third in those of 0.9 m, the default), where they would look like a mosaic. The textures do the opposite: whole in cells of 0.8 m, and fainter in finer ones, whose tones are the detail.
+
+`light.tones` and `light.patches` make them fainter in every material, and `0` takes them away. `water` has none.
 
 ## Seasons
 
@@ -110,7 +131,7 @@ A texture is one of the patterns that the viewer makes (`rock`, `grains`, `rippl
 
 No texture has holes: the gaps between the leaves are of whole cells. In balls of cells up to 0.5 m thick (`deep.depth` from 47 on, on the Earth), the crowns are of clumps of leaves some 2 m wide, and the sky and the branches are seen between them. The clumps are the same however far the tree is: only its cells are larger. In balls of thicker cells the crowns are smooth and closed.
 
-The textures show near the eye and fade out from 60 to 150 m (the water's larger waves, up to 1 200 m and 2 400 m); farther, a material has only its colour.
+The textures show near the eye, fainter in [fine cells](#tones), and fade out from 60 to 150 m (the water's larger waves, up to 1 200 m and 2 400 m); farther, a material has only its colour.
 
 ## Sounds
 

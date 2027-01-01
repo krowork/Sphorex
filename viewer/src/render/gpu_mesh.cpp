@@ -20,6 +20,7 @@ GpuMesh unsent_mesh(const ChunkMesh& mesh) {
     GpuMesh gpu;
     gpu.origin = mesh.origin;
     gpu.ground_over = mesh.ground_over_m;
+    if (!mesh.empty()) gpu.grid = cell_grid(mesh.key, mesh.origin);
     gpu.opaque = static_cast<int>(mesh.opaque.size());
     gpu.translucent = static_cast<int>(mesh.translucent.size());
     gpu.opaque_caps = mesh.opaque_caps;

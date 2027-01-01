@@ -493,6 +493,28 @@ unsigned int load_texture_array(int size, int layers, const void* texels) {
     return texture;
 }
 
+unsigned int load_volume(int size, const void* texels) {
+#if defined(_WIN32)
+    const auto glTexImage3D = driver_function<TexImage3D>("glTexImage3D");
+    if (!glTexImage3D) return 0;
+#endif
+    constexpr int kRed8 = 0x8229;            // GL_R8
+    constexpr unsigned int kWrapR = 0x8072;  // GL_TEXTURE_WRAP_R
+    unsigned int texture = 0;
+    glGenTextures(1, &texture);
+    if (texture == 0) return 0;
+    glBindTexture(kTexture3D, texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage3D(kTexture3D, 0, kRed8, size, size, size, 0, GL_RED, GL_UNSIGNED_BYTE, texels);
+    for (const unsigned int way : {unsigned{GL_TEXTURE_WRAP_S}, unsigned{GL_TEXTURE_WRAP_T}, kWrapR}) {
+        glTexParameteri(kTexture3D, way, GL_REPEAT);
+    }
+    glTexParameteri(kTexture3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(kTexture3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindTexture(kTexture3D, 0);
+    return texture;
+}
+
 void bind_texture_array(int slot, unsigned int texture) {
 #if defined(_WIN32)
     const auto glActiveTexture = driver_function<ActiveTexture>("glActiveTexture");

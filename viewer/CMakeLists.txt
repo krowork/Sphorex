@@ -32,6 +32,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/parameter_file.cpp
     src/scene/planet_seasons.cpp
     src/scene/range_allocator.cpp
+    src/scene/cell_tones.cpp
     src/scene/seasons.cpp
     src/scene/sound_synth.cpp
     src/scene/soundscape.cpp
@@ -181,6 +182,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/parameter_file_test.cpp
         tests/planet_seasons_test.cpp
         tests/range_allocator_test.cpp
+        tests/cell_tones_test.cpp
         tests/seasons_test.cpp
         tests/shadow_grid_test.cpp
         tests/sound_synth_test.cpp

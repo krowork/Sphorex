@@ -2,6 +2,7 @@
 // hold (terrain::DeepMaterial), for the renderer and for the palette that chooses among them.
 #pragma once
 
+#include "scene/cell_tones.hpp"
 #include "scene/extension.hpp"
 #include "scene/theme.hpp"
 
@@ -56,6 +57,21 @@ inline constexpr std::size_t kShaderColors = kLibraryColors + kMostOwnLooks + 1;
         }
         const auto colors = shader_colors(then);
         out.insert(out.end(), colors.begin(), colors.end());
+    }
+    return out;
+}
+/// The tones of their cells, in the same places: a row for each of
+/// MaterialTones::tints, and one of its patches (deep.frag's materialTones).
+[[nodiscard]] inline std::vector<Vector3> tone_colors(const Theme& theme) {
+    std::vector<Vector3> out((kToneRows + 1) * kShaderColors, Vector3{1.0f, 1.0f, 1.0f});
+    std::fill_n(out.end() - static_cast<std::ptrdiff_t>(kShaderColors), kShaderColors, Vector3{0.0f, 0.0f, 0.0f});
+    for (std::size_t m = 0; m < theme.materials.size(); ++m) {
+        const std::size_t own = m - std::min(m, terrain::kDeepMaterialCount);
+        if (own >= kMostOwnLooks) break;
+        const std::size_t at = m < terrain::kDeepMaterialCount ? m : kLibraryColors + own;
+        const MaterialTones tones = material_tones(theme, m);
+        for (std::size_t row = 0; row < kToneRows; ++row) out[row * kShaderColors + at] = to_vector(tones.tints[row]);
+        out[kToneRows * kShaderColors + at] = to_vector(tones.patch);
     }
     return out;
 }

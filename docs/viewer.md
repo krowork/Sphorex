@@ -100,6 +100,7 @@ The pictures and animations of these pages are taken with the viewer, by `docs/m
 | `scene/` | `deep_samples.*` | The samples of what stands on the ground of a biome | no |
 | `scene/` | `extension.*` | What a planet of one's own brings: its parts and the look of its materials ([Extending](extending.md#in-the-viewer)) | no |
 | `scene/` | `theme.*` | What it all looks like: the default colours and textures, and the files that change them ([Themes](themes.md)) | no |
+| `scene/` | `cell_tones.*` | The tones of the cells near the eye: which cell of its chunk a place is in, the tones of each material and the wide patches | no |
 | `scene/` | `seasons.*`, `planet_seasons.*` | The season of each place, by its temperature, for the colours a theme gives them, and the trees' leaves and the sea's ice as the year goes | no |
 | `scene/` | `sound_synth.*`, `step_recordings.*`, `soundscape.*` | The sounds of the planet, made sample by sample, the recordings of its steps, and which are heard where the eye is ([Sounds](deep-planet.md#sounds)) | no |
 | `scene/` | `minimap.*` | The map of the ground around the eye: its picture, and when it is made again | no |

@@ -133,7 +133,28 @@ TEST_CASE(theme_gives_a_material_the_picture_and_its_colour) {
     CHECK(made[rock + 2] == 128 && made[rock + 3] == 255);
 }
 
+TEST_CASE(theme_gives_a_material_its_tones) {
+    const Themes themes(
+        "material.rock.tones = 0.2 0.4 0.6  0.4 0.6 0.8\n"
+        "material.sand.tones = 0.2 0.4 0.6  0.4 0.6 0.8\n"
+        "material.sand.color = 0.5 0.5 0.5\n"
+        "light.tones = 0.5\n"
+        "light.patches = 0\n");
+    const Theme theme = load_theme("mine", themes.folder, {}, half_black);
+    CHECK(material(theme, "rock").tones.size() == 2 && material(theme, "rock").tones[1][0] == 0.4f);
+    CHECK(material(theme, "grass").tones.empty());
+    // Their mean, but where the file gives a colour.
+    CHECK_NEAR(material(theme, "rock").color[0], 0.3, 1e-6);
+    CHECK(material(theme, "sand").color[0] == 0.5f);
+    CHECK(theme.light.tones == 0.5 && theme.light.patches == 0.0);
+}
+
 TEST_CASE(theme_with_a_bad_line_is_refused_saying_which) {
+    CHECK(has(refusal("material.rock.tones = 1 1\n"), "the 3 numbers of each of 1 to 4 colours"));
+    CHECK(has(refusal("material.rock.tones =\n"), "bad value"));
+    CHECK(has(refusal("material.rock.tones = 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1\n"), "bad value"));
+    CHECK(has(refusal("material.rock.autumn.tones = 1 1 1\n"), "unknown name"));
+    CHECK(has(refusal("material.water.tones = 1 1 1\n"), "without tones"));
     CHECK(refusal("# nothing\n\n").empty());
     CHECK(has(refusal("\nsky.day.zenit = 1 1 1\n"), "theme 'mine': line 2: sky.day.zenit: unknown name"));
     CHECK(has(refusal("material.rock.colour = 1 1 1\n"), "unknown name"));

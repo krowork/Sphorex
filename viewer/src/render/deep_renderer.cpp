@@ -103,6 +103,11 @@ std::array<int, 3> bits_of(bool (*is)(terrain::DeepMaterial) noexcept) {
     return std::bit_cast<std::array<int, 3>>(bits);
 }
 
+/// For a vec4 of the shader.
+std::array<float, 4> with(const Vec3& v, float w) {
+    return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z), w};
+}
+
 }  // namespace
 
 DeepRenderer::DeepRenderer(const DeepView& view, Theme theme)
@@ -119,6 +124,14 @@ DeepRenderer::DeepRenderer(const DeepView& view, Theme theme)
                      meshes_.erase(it);
                  }) {
     load_program();
+    send_tones();
+    patches_ = GpuTexture(load_volume(kPatchTexels, patch_texels().data()));
+}
+
+void DeepRenderer::send_tones() {
+    const std::vector<Vector3> tones = tone_colors(theme_);
+    tones_ = GpuTexture(rlLoadTexture(tones.data(), static_cast<int>(kShaderColors), static_cast<int>(kToneRows + 1),
+                                      PIXELFORMAT_UNCOMPRESSED_R32G32B32, 1));
 }
 
 /// The program that draws the chunks and the clouds, and its uniforms.
@@ -152,6 +165,12 @@ void DeepRenderer::load_program() {
     u.depth_share = at("depthShare");
     u.textured = at("textured");
     u.fallen = at("fallen");
+    u.cell_across = at("cellAcross");
+    u.cell_along = at("cellAlong");
+    u.cell_fold = at("cellFold");
+    u.tone_share = at("toneShare");
+    u.moved_cells = at("movedCells");
+    u.texture_share = at("textureShare");
     u.turned = at("turned");
     u.drawn_share = at("drawnShare");
     u.leaves = at("leaves");
@@ -171,6 +190,8 @@ void DeepRenderer::load_program() {
     // Always a slot of its own, textures or not: two samplers of different
     // types may not look at the same one.
     program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
+    program_.set_sampler("materialTones", deep_render::kTonesSlot);
+    program_.set_sampler("patches", deep_render::kPatchesSlot);
     season_uniforms_ = DeepSeasons::Uniforms::of(program_);
     shadows_uniforms_ = SunShadows::Uniforms::of(program_);
     streak_uniforms_ = DeepStreaks::Uniforms::of(program_);
@@ -185,6 +206,7 @@ void DeepRenderer::set_theme(Theme theme) {
     theme_ = std::move(theme);
     material_colors_ = shader_colors(theme_);
     seasons_.set_theme(theme_);
+    send_tones();
     cloud_shadow_.forget();  // by the clouds' opacity
     textures_.set_sources(theme_.textures(), view_.textures);
 }
@@ -397,6 +419,7 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, P
         program_.set_in_use(u.offset, Vec3{});
         program_.set_in_use(u.ground_over, 0.0f);
         program_.set_in_use(u.cell_m, 0.0f);
+        set_grid({});
     }
     if (cuts_) cut_by_distances(true);
     int level = -1;  // that of the cells set last
@@ -427,6 +450,7 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, P
         if (!water) {
             program_.set_in_use(u.ground_over, static_cast<float>(mesh.ground_over));
             if (new_level) program_.set_in_use(u.cell_m, cell_m);
+            set_grid(mesh.grid);
         }
         if (chunk.cut) cut_uniforms_.set_in_use(program_, *chunk.cut);
         rlEnableVertexArray(mesh.array);
@@ -439,7 +463,14 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, P
     }
     rlDisableVertexArray();
     if (cuts_) cut_by_distances(false);
+    set_grid({});
     program_.set(u.cell_m, 0.0f);  // for what is drawn next
+}
+
+void DeepRenderer::set_grid(const CellGrid& grid) const {
+    program_.set_in_use(uniforms_.cell_across, with(grid.across, grid.seed));
+    program_.set_in_use(uniforms_.cell_along, with(grid.along, grid.layer));
+    program_.set_in_use(uniforms_.cell_fold, with(grid.fold, static_cast<float>(grid.off)));
 }
 
 void DeepRenderer::add_to_list(const InView& chunk, const Facing& faces, const DeepCamera& camera, float cell_m) {
@@ -449,6 +480,9 @@ void DeepRenderer::add_to_list(const InView& chunk, const Facing& faces, const D
                                  static_cast<float>(offset.z)},
                       .cell_m = cell_m,
                       .ground_over = static_cast<float>(mesh.ground_over),
+                      .across = with(mesh.grid.across, mesh.grid.seed),
+                      .along = with(mesh.grid.along, mesh.grid.layer),
+                      .fold = with(mesh.grid.fold, static_cast<float>(mesh.grid.off)),
                       .cut = chunk.cut.value_or(MeshArena::Cut{})});
     for (std::size_t i = 0; i < static_cast<std::size_t>(faces.size); ++i) {
         arena_.add_range(mesh.place, faces.ranges[i].first, faces.ranges[i].count);
@@ -579,6 +613,10 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     const bool textured = view_.textures && textures_.array() != 0;
     program_.set(uniforms_.textured, textured ? 1 : 0);
     bind_texture_array(deep_render::kMaterialSlot, textured ? textures_.array() : 0u);
+    program_.set(uniforms_.texture_share, texture_share(world.ball().shell_thickness()));
+    program_.set(uniforms_.tone_share, tone_share(world.ball().shell_thickness()));
+    bind_texture(deep_render::kTonesSlot, tones_, false);
+    bind_texture(deep_render::kPatchesSlot, patches_, true);
     seasons_.bind();
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
@@ -588,6 +626,8 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     draw_pass(world, camera, Pass::Ground);
     draw_falling_cells(world, camera);
     bind_texture_array(deep_render::kMaterialSlot, 0);
+    bind_texture(deep_render::kTonesSlot, 0, false);
+    bind_texture(deep_render::kPatchesSlot, 0, true);
     DeepSeasons::unbind();
 }
 
@@ -621,6 +661,10 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
         if (faces.count() == 0) return;
         program_.set_in_use(u.offset, origin - camera.eye);
         program_.set_in_use(u.fallen, carried ? mesh.origin - origin : Vec3{});
+        // So do its tones.
+        program_.set_in_use(u.moved_cells,
+                            carried ? 0.0f : static_cast<float>(-down / world.ball().shell_thickness()));
+        set_grid(mesh.grid);
         Vector4 turned{0.0f, 0.0f, 0.0f, 0.0f};
         if (turn) {
             const Vec3 axis = turn->axis * std::sin(0.5 * turn->angle);
@@ -656,6 +700,8 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
     }
     rlDisableVertexArray();
     program_.set_in_use(u.fallen, Vec3{});
+    program_.set_in_use(u.moved_cells, 0.0f);
+    set_grid({});
     program_.set(u.turned, Vector4{0.0f, 0.0f, 0.0f, 0.0f});
     program_.set(u.drawn_share, Vector2{0.0f, 0.0f});
     program_.set_in_use(u.offset, Vec3{});

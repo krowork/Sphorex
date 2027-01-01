@@ -119,6 +119,9 @@ void bind_texture(int slot, unsigned int texture, bool three_d);
 /// one array (a sampler2DArray): they repeat, with mipmaps, and stay sharp
 /// seen aslant where the driver can. 0 if it cannot be had.
 [[nodiscard]] unsigned int load_texture_array(int size, int layers, const void* texels);
+/// A 3D texture of size^3 texels of a byte, which repeats, blended between them,
+/// for bind_texture(). 0 if it cannot be had.
+[[nodiscard]] unsigned int load_volume(int size, const void* texels);
 /// Binds one to a texture slot (0 to unbind what is there).
 void bind_texture_array(int slot, unsigned int texture);
 

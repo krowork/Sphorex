@@ -1,5 +1,7 @@
 #include "scene/theme.hpp"
 
+#include "scene/cell_tones.hpp"
+
 #include <sphorex/clouds/cloud_genera.hpp>
 #include <sphorex/procgen/named_values.hpp>
 #include <sphorex/procgen/piece_catalogue.hpp>
@@ -9,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -205,35 +208,55 @@ std::string file_name_of(std::string name) {
     return name;
 }
 
-/// The numbers of a value, `count` of them, each from 0 to `most`.
-std::array<double, 4> numbers(std::string_view text, std::size_t count, double most) {
-    std::array<double, 4> out{};
-    std::size_t found = 0;
+/// The numbers of a value, each from 0 to `most`; `expected`: how many, for
+/// who wrote others.
+std::vector<double> all_numbers(std::string_view text, double most, const std::string& expected,
+                                const std::function<bool(std::size_t)>& so_many) {
+    std::vector<double> out;
     const char *at = text.data(), *const end = text.data() + text.size();
     const auto bad = [&] {
-        char what[80];
-        std::snprintf(what, sizeof what, " (%zu number%s from 0 to %g)", count, count == 1 ? "" : "s", most);
-        throw std::invalid_argument("bad value '" + std::string(text) + "'" + what);
+        char range[32];
+        std::snprintf(range, sizeof range, " from 0 to %g)", most);
+        throw std::invalid_argument("bad value '" + std::string(text) + "' (" + expected + range);
     };
     while (true) {
         while (at != end && (*at == ' ' || *at == '\t')) ++at;
         if (at == end) break;
         double value = 0.0;
         const auto [after, error] = std::from_chars(at, end, value);
-        if (error != std::errc{} || (after != end && *after != ' ' && *after != '\t') || found == count ||
+        if (error != std::errc{} || (after != end && *after != ' ' && *after != '\t') ||
             !(value >= 0.0 && value <= most)) {
             bad();
         }
-        out[found++] = value;
+        out.push_back(value);
         at = after;
     }
-    if (found != count) bad();
+    if (!so_many(out.size())) bad();
+    return out;
+}
+/// `count` of them, 4 at most.
+std::array<double, 4> numbers(std::string_view text, std::size_t count, double most) {
+    const std::vector<double> found =
+        all_numbers(text, most, std::to_string(count) + (count == 1 ? " number" : " numbers"),
+                    [count](std::size_t n) { return n == count; });
+    std::array<double, 4> out{};
+    std::ranges::copy(found, out.begin());
     return out;
 }
 
 std::array<float, 3> color_of(std::string_view text) {
     const auto v = numbers(text, 3, 1.0);
     return {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+}
+
+/// From one to kMostTones colours, one after another.
+std::vector<std::array<float, 3>> tones_of(std::string_view text) {
+    const std::vector<double> v =
+        all_numbers(text, 1.0, "the 3 numbers of each of 1 to " + std::to_string(kMostTones) + " colours, all",
+                    [](std::size_t n) { return n > 0 && n % 3 == 0 && n <= 3 * kMostTones; });
+    std::vector<std::array<float, 3>> out(v.size() / 3);
+    for (std::size_t i = 0; i < v.size(); ++i) out[i / 3][i % 3] = static_cast<float>(v[i]);
+    return out;
 }
 
 /// The mean colour of a picture's texels.
@@ -281,11 +304,22 @@ public:
         }
     }
 
-    /// A material with a picture and no colour given takes the picture's.
+    /// A material with no colour given takes the mean of its tones or, without
+    /// them, its picture's.
     void finish() {
         for (std::size_t m = 0; m < theme_.materials.size(); ++m) {
             ThemeMaterial& material = theme_.materials[m];
-            if (material.texture.picture && !colored_[m]) material.color = mean_color(*material.texture.picture);
+            if (colored_[m]) continue;
+            if (!material.tones.empty()) {
+                material.color = {};
+                for (const auto& tone : material.tones) {
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        material.color[c] += tone[c] / static_cast<float>(material.tones.size());
+                    }
+                }
+            } else if (material.texture.picture) {
+                material.color = mean_color(*material.texture.picture);
+            }
         }
     }
 
@@ -322,11 +356,12 @@ private:
         const std::pair<std::string_view, double*> shares[] = {
             {"light.night", &theme_.light.night},       {"light.day", &theme_.light.day},
             {"light.sun", &theme_.light.sun},           {"light.grain", &theme_.light.grain},
+            {"light.tones", &theme_.light.tones},       {"light.patches", &theme_.light.patches},
             {"light.overhang", &theme_.light.overhang}, {"light.plants_on_walls", &theme_.light.plants_on_walls},
         };
         for (const auto& [name, share] : shares) {
             if (key != name) continue;
-            // The last three are shares of what is there; the lights may be brighter.
+            // The others are shares of what is there; the lights may be brighter.
             *share = numbers(value, 1, name.ends_with("night") || name.ends_with("day") || name.ends_with("sun") ? 2.0 : 1.0)[0];
             return true;
         }
@@ -344,12 +379,12 @@ private:
         if (dot == std::string_view::npos) return false;
         std::string_view name = rest.substr(0, dot);
         const std::string_view what = rest.substr(dot + 1);
-        if (what != "color" && what != "texture" && what != "in_leaf" && what != "step") return false;
+        if (what != "color" && what != "tones" && what != "texture" && what != "in_leaf" && what != "step") return false;
         // <material>.<season>.color, or .in_leaf
         std::size_t season = kSeasonNames.size();
         if (const std::size_t last = name.rfind('.'); last != std::string_view::npos) {
             season = static_cast<std::size_t>(std::ranges::find(kSeasonNames, name.substr(last + 1)) - kSeasonNames.begin());
-            if (season == kSeasonNames.size() || what == "texture" || what == "step") return false;
+            if (season == kSeasonNames.size() || what == "texture" || what == "tones" || what == "step") return false;
             name = name.substr(0, last);
             if (name == "water") throw std::invalid_argument("the water has one colour all the year");
         } else if (what == "in_leaf") {
@@ -370,6 +405,9 @@ private:
         } else if (what == "color") {
             at->color = color_of(value);
             colored_[static_cast<std::size_t>(at - theme_.materials.begin())] = true;
+        } else if (what == "tones") {
+            if (name == "water") throw std::invalid_argument("the water has one colour, without tones");
+            at->tones = tones_of(value);
         } else if (what == "step") {
             at->step = step_of(value);
         } else {
@@ -476,6 +514,7 @@ Theme default_theme(const OwnLooks& own) {
         theme.materials.push_back({.name = file_name_of(terrain::to_string(static_cast<terrain::DeepMaterial>(m))),
                                    .color = kLooks[m].color,
                                    .texture = {.pattern = kLooks[m].pattern, .picture = nullptr},
+                                   .tones = {},
                                    .seasons = {},
                                    .in_leaf = {1.0, 1.0, 1.0, 1.0},
                                    .step = step_on(static_cast<terrain::DeepMaterial>(m))});
@@ -484,6 +523,7 @@ Theme default_theme(const OwnLooks& own) {
         theme.materials.push_back({.name = file_name_of(look.name),
                                    .color = look.color,
                                    .texture = {.pattern = look.texture, .picture = nullptr},
+                                   .tones = {},
                                    .seasons = {},
                                    .in_leaf = {1.0, 1.0, 1.0, 1.0},
                                    .step = Footing::Earth});

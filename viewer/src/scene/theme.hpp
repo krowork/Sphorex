@@ -34,6 +34,9 @@ struct ThemeMaterial {
     std::string name;  ///< as its file has it: "dry_leaves"
     std::array<float, 3> color{};  ///< red, green and blue, in [0, 1]
     TextureSource texture;
+    /// Those its cells take near the eye, each one of them, over their mean
+    /// (cell_tones.hpp); none: some that go with its texture.
+    std::vector<std::array<float, 3>> tones;
     /// Its colours in spring, summer, autumn and winter (seasons.hpp), where
     /// they are others than `color`, that of all the year.
     std::array<std::optional<std::array<float, 3>>, 4> seasons;
@@ -57,6 +60,8 @@ struct ThemeLight {
     double day = 0.45;       ///< and by day
     double sun = 0.8;        ///< of the sun, on what faces it
     double grain = 0.2;      ///< how much lighter a cell may be than another of its material
+    double tones = 1.0;      ///< how far its tones are from its colour (0: none; cell_tones.hpp)
+    double patches = 1.0;    ///< and the wide patches
     double overhang = 0.6;   ///< what is left to a face that looks down
     double plants_on_walls = 0.35;  ///< on the walls of a layer of plants, over the soil
 };

@@ -13,7 +13,7 @@
 //
 // Where the GPU can (can_draw_lists()), the ranges of many meshes are drawn
 // in one call, as a list: each with where its chunk is (Chunk), which the
-// vertex array gives the shader as attributes 7 to 13 (shaders/deep.vert),
+// vertex array gives the shader as attributes 5 to 15 (shaders/deep.vert),
 // one row for each chunk, not as uniforms set between calls.
 #pragma once
 
@@ -60,11 +60,13 @@ public:
         float low = 0.0f, high = 0.0f;
     };
     /// What the shader takes of each chunk in a list (shaders/deep.vert's
-    /// chunkOffset, chunkCells and chunkCut*).
+    /// chunkOffset, chunkCells, chunkAcross, chunkAlong, chunkFold and chunkCut*).
     struct Chunk {
         std::array<float, 3> offset{};  ///< its origin less the eye (m)
         float cell_m = 0.0f;            ///< its cells' thickness (m; 0: none)
         float ground_over = 0.0f;       ///< ChunkMesh::ground_over_m
+        std::array<float, 4> across{}, along{};  ///< its CellGrid: with its seed, and with its layer
+        std::array<float, 4> fold{};             ///< and with its `off`
         Cut cut;
     };
     /// Are the meshes drawn as lists (start() decides, with the first mesh)?

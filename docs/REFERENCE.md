@@ -17,6 +17,7 @@ How the grid, the planet models and the viewer of the deep planet work, in detai
 - [Themes](themes.md)
   - [Making one](themes.md#making-one)
   - [What it can change](themes.md#what-it-can-change)
+  - [Tones](themes.md#tones)
   - [Seasons](themes.md#seasons)
   - [Textures](themes.md#textures)
   - [Sharing one](themes.md#sharing-one)

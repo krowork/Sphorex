@@ -5,8 +5,9 @@
 // but around the eye. The view only turns.
 //
 // Drawn in a list (mesh_arena.hpp), each chunk gives its offset, its cells'
-// thickness, how far its ground stands over the true one and where it is cut
-// as attributes (chunkOffset, chunkCells, chunkCut*), and the uniforms are 0; drawn one by one, the
+// thickness, how far its ground stands over the true one, its grid of cells and
+// where it is cut as attributes (chunkOffset, chunkCells, chunkAcross,
+// chunkAlong, chunkFold, chunkCut*), and the uniforms are 0; drawn one by one, the
 // uniforms give them, and the attributes are not in the vertex array: 0.
 //
 // A chunk that stands in for finer ones is drawn only in their place: within
@@ -19,6 +20,8 @@
 layout(location = 0) in vec3 vertexPosition;
 layout(location = 1) in vec3 vertexNormal;
 layout(location = 2) in float vertexContents;
+layout(location = 5) in vec4 chunkAcross;  // cellAcross
+layout(location = 6) in vec4 chunkAlong;   // cellAlong
 layout(location = 7) in vec3 chunkCutA;
 layout(location = 8) in vec3 chunkCutB;
 layout(location = 9) in vec3 chunkCutC;
@@ -26,6 +29,7 @@ layout(location = 10) in vec3 chunkCutD;
 layout(location = 11) in vec4 chunkCutAway;
 layout(location = 12) in vec2 chunkCutHeights;  // cutLow, cutHigh
 layout(location = 13) in vec3 chunkOffset;
+layout(location = 15) in vec4 chunkFold;  // cellFold
 layout(location = 14) in vec2 chunkCells;  // cellM, groundOver
 uniform mat4 viewProj;
 uniform vec3 offset;    // the chunk's origin less the eye
@@ -40,6 +44,13 @@ out vec3 laid;          // rel, where it was
 out vec3 laidNormal;
 out vec3 normal;
 out vec3 up;
+// The grid of cells of the chunk (cell_tones.hpp's CellGrid): what gives the
+// columns of a place in it, with its seed, the layer of the first and `off`. Of what falls in
+// steps, so many cells down.
+uniform vec4 cellAcross, cellAlong, cellFold;
+uniform float movedCells;
+out vec3 inCell;  // columns and layer: between two whole numbers, those of a cell
+flat out float cellSeed;
 out float elevation;    // over the sea level, about (m)
 flat out int marked;  // the contents, marked if sheltered (deep_mesh.hpp)
 flat out float overGround;  // groundOver, for deep.frag
@@ -54,6 +65,8 @@ uniform ivec3 growing;          // the materials that grow on the ground, by bit
 const int kShelteredMark = 168;  // deep_mesh.hpp
 out float gl_ClipDistance[6];
 vec3 turn(vec3 v) { return v + 2.0 * cross(turned.xyz, cross(turned.xyz, v) + turned.w * v); }
+vec3 turnBack(vec3 v) { return v + 2.0 * cross(turned.xyz, cross(turned.xyz, v) - turned.w * v); }
+const float kIntoCell = 0.25;  // of its thickness
 void main() {
     // One of each two is 0: the sums are exact.
     rel = turn(vertexPosition) + (offset + chunkOffset);
@@ -62,6 +75,18 @@ void main() {
     float cell = cellM + chunkCells.x;
     overGround = groundOver + chunkCells.y;
     cellThick = cell;
+    // The layer by the height over the chunk's origin, on a sphere. A little into
+    // the cell, or a face would be between two.
+    vec4 across = cellAcross + chunkAcross, along = cellAlong + chunkAlong, fold = cellFold + chunkFold;
+    vec3 within = vertexPosition - kIntoCell * cell * vertexNormal;
+    vec3 middle = eyeWorld + offset + chunkOffset;
+    float radius = length(middle);
+    float over = dot(within, turnBack(middle)) / radius;
+    over += (dot(within, within) - over * over) / (2.0 * radius);
+    float folded = max(dot(fold.xyz, within), 0.0) + fold.w;
+    inCell = vec3(dot(across.xyz, within) + folded, dot(along.xyz, within) - folded,
+                  cell > 0.0 ? over / cell + along.w + movedCells : 0.0);
+    cellSeed = across.w;
     normal = turn(vertexNormal);
     vec3 world = eyeWorld + rel;
     up = normalize(world);

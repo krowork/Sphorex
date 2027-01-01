@@ -17,5 +17,9 @@ constexpr int kMaterialSlot = 6;
 constexpr int kSeasonColorsSlot = 7;
 constexpr int kSeasonWavesSlot = 8;
 constexpr int kSeasonHeightsSlot = 9;
+/// And that of the tones of the cells.
+constexpr int kTonesSlot = 10;
+/// And that of the wide patches of the ground.
+constexpr int kPatchesSlot = 11;
 
 }  // namespace sphorex::viewer::deep_render

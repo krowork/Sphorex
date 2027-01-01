@@ -51,6 +51,8 @@ in vec3 laid;        // rel and normal, for the textures: of what falls, as wher
 in vec3 laidNormal;
 in vec3 up;
 in float elevation;
+in vec3 inCell;  // the columns and the layer of its chunk's grid (deep.vert)
+flat in float cellSeed;
 flat in int marked;  // the contents, marked if sheltered (deep_mesh.hpp)
 uniform int mode;
 uniform vec3 skyColor;
@@ -83,6 +85,7 @@ uniform sampler2DArray materialTextures;
 // goes are drawn in one or the other each, and never both nor none (0 and 0:
 // all).
 uniform vec2 drawnShare;
+uniform float textureShare;  // how much of them is seen: less in fine cells (cell_tones.hpp)
 uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
 uniform ivec3 leaves;    // the materials that are leaves, by bit
@@ -183,6 +186,33 @@ vec3 material_color(int m, vec4 shares) {
     vec3 color = (1.0 - dot(shares, vec4(1.0))) * materialColors[m];
     for (int s = 0; s < 4; ++s) color += shares[s] * texelFetch(seasonColors, ivec2(m, s), 0).rgb;
     return color;
+}
+
+// The tones of the cells (cell_tones.hpp): near the eye each cell multiplies its
+// material's colour by one of kToneRows, and the ground leans to one side or
+// the other of it in patches some metres wide (`patches`), by what the row after them
+// says. Both are 1 on average and fade into it: the tones where a cell is
+// hardly a pixel or is far, the patches farther.
+uniform sampler2D materialTones;
+uniform float toneShare;  // how strong the tones are: less in coarse cells
+const int kToneRows = 12;
+const float kToneM = 100.0, kToneEndM = 250.0;    // whole up to here, and gone from here
+const float kPatchesM = 150.0, kPatchesEndM = 600.0;
+const float kPatchesCubeM = 128.0;  // the side of `patches`: 4096 m are a whole number of them, as eyeGrain wraps
+uniform sampler3D patches;
+uint mix_bits(uvec3 v) {
+    uint h = v.x * 0x8DA6B343u ^ v.y * 0xD8163841u ^ v.z * 0xCB1AB31Fu;
+    h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+    h = (h ^ (h >> 12)) * 0x297A2D39u;
+    return h ^ (h >> 15);
+}
+/// What a material's colour is multiplied by, in a cell of these bits and a
+/// patch this far to a side.
+vec3 material_tone(int m, uint bits, float share, float patched) {
+    vec3 tone = vec3(1.0);
+    if (share > 0.0) tone = mix(tone, texelFetch(materialTones, ivec2(m, int(bits % uint(kToneRows))), 0).rgb, share);
+    if (patched != 0.0) tone *= 1.0 + patched * texelFetch(materialTones, ivec2(m, kToneRows), 0).rgb;
+    return tone;
 }
 
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -301,6 +331,7 @@ vec3 river_waves(vec3 n, float dist, vec3 flow) {
 void main() {
     relDx = dFdx(laid);
     relDy = dFdy(laid);
+    vec3 cellsWide = fwidth(inCell);  // cells in a pixel
     if (drawnShare.y > 0.0) {
         float at = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
         if (at < drawnShare.x || at >= drawnShare.y) discard;
@@ -366,7 +397,19 @@ void main() {
         if (mode == 2 && contents < 48) alpha *= smoothstep(kCloudClearM, kCloudWholeM, dist);
     } else if (mode == 0) {
         float flatness = dot(n, up);
-        float chance = hash(floor(eyeGrain + laid - 0.01 * laidNormal) + vec3(contents));
+        vec3 place = eyeGrain + laid;
+        float chance = hash(floor(place - 0.01 * laidNormal) + vec3(contents));
+        float toned = (1.0 - smoothstep(kToneM, kToneEndM, dist)) *
+                      (1.0 - smoothstep(0.35, 0.9, max(cellsWide.x, max(cellsWide.y, cellsWide.z))));
+        float patched = 1.0 - smoothstep(kPatchesM, kPatchesEndM, dist);
+        uint bits = 0u;
+        if (toned > 0.0) {
+            uvec3 cell = uvec3(ivec3(floor(inCell)) + ivec3(64, 64, 0));
+            bits = mix_bits(uvec3(cell.x | cell.y << 8, cell.z, uint(cellSeed)));
+            // How light each is, by cells too; farther, by metres.
+            chance = mix(chance, float(bits >> 16) / 65535.0, toned);
+        }
+        if (patched > 0.0) patched *= 2.0 * textureLod(patches, place / kPatchesCubeM, 0.0).r - 1.0;
         float grain = grainLight.x + grainLight.y * chance;
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in.
@@ -375,7 +418,7 @@ void main() {
         vec4 wave = seasonal != 0 || snows ? season_wave(normalize(up), elevation) : vec4(0.0);
         vec4 shares = seasonal != 0 ? season_shares(wave) : vec4(0.0);
         vec3 base = material_color(m, shares);
-        base *= texel.rgb;
+        base *= mix(vec3(1.0), texel.rgb, textureShare) * material_tone(m, bits, toned * toneShare, patched);
         if (snows) {
             // Each cell by its own chance near the eye; as one from afar.
             float uneven = mix(0.4 + 1.2 * chance, 1.0, smoothstep(kTextureM, kTextureEndM, dist));
@@ -383,7 +426,7 @@ void main() {
             cover *= smoothstep(kSnowSlope, kSnowFlat, flatness) * (leaf ? kLeafSnow : 1.0);
             base = mix(base, material_color(kSnow, shares), cover);
         }
-        if (bared) base = mix(material_color(3, shares), base, plantsOnWalls);
+        if (bared) base = mix(material_color(3, shares) * material_tone(3, bits, toned * toneShare, patched), base, plantsOnWalls);
         if (flatness < -0.7) base *= overhangLight;
         color = base * grain * (sky + sunShare * sun);
     } else {

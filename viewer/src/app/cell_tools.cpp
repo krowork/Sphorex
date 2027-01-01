@@ -113,7 +113,7 @@ std::optional<Blast> blow_up(DeepWorld& world, const DeepCamera& camera) {
     if (!hit) return std::nullopt;
     const bool large = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     const Blast blast{hit->before, large ? kLargeChargeKg : kChargeKg};
-    world.explode(blast.place, blast.kg);
+    world.explode_meanwhile(blast.place, blast.kg);
     return blast;
 }
 

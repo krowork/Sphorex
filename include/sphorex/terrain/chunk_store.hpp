@@ -129,6 +129,8 @@ public:
     /// Throws std::logic_error without edits, and as DeepEdits::set().
     std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents);
     /// Several at once, each cell once, and each chunk changed once for all.
+    /// Who asks for chunks or cells meanwhile, on other threads, does not wait
+    /// for it: they are as they were until all of them change.
     std::vector<CellChange> set(std::span<const CellEdit> edits);
 
     /// Chunks requested and not ready yet, being generated included.
@@ -215,6 +217,7 @@ private:
     DeepEdits* edits_;
     ChunkStoreConfig config_;
 
+    std::mutex setting_;  ///< held by set() all along, before mutex_
     mutable std::mutex mutex_;
     mutable std::condition_variable idle_;  ///< for wait_idle()
     std::vector<ChunkKey> wanted_;          ///< those last asked for

@@ -98,7 +98,8 @@ public:
     std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents);
     /// Several at once, each cell once: as one after another, but each cell of
     /// the levels over them is worked out once for all. Throws as set() of
-    /// one, before any is set.
+    /// one, before any is set. Who reads them meanwhile, on other threads,
+    /// does not wait for it, and may find some set and others not yet.
     std::vector<CellChange> set(std::span<const CellEdit> edits);
 
     /// Puts the edits of a chunk into its cells (those of the terrain). Throws std::invalid_argument unless they are of a chunk
@@ -135,7 +136,15 @@ private:
     [[nodiscard]] std::optional<Value> override_of(const ChunkCell& cell) const;
     /// The terrain's value of a cell.
     [[nodiscard]] Value terrain_value(const ChunkCell& cell) const;
-    [[nodiscard]] Value value_locked(const ChunkCell& cell, const Value& terrain) const;
+    /// override_of() of several, for set(): locks the edits, a few at a time.
+    [[nodiscard]] std::vector<std::optional<Value>> overrides_of(std::span<const ChunkCell> cells) const;
+    /// What set() is to keep, and what the terrain gives there.
+    struct Stored {
+        CellChange change;
+        Value terrain = 0;
+    };
+    /// Cells that set() reads or keeps without letting others read.
+    static constexpr std::size_t kAtOnce = 1024;
     /// Keeps what a cell holds: an override, unless the terrain gives it.
     void store_locked(const ChunkCell& cell, const Value& value, const Value& terrain);
     /// Counts a chunk of level 0 with edits (+1) or without them now (−1) in
@@ -147,6 +156,7 @@ private:
     const DeepTerrain& terrain_;
     const std::unique_ptr<KnownTerrain> known_;  ///< the terrain's cells that set() asks for
     std::filesystem::path directory_;
+    std::mutex setting_;  ///< held by set() all along, before mutex_
     mutable std::mutex mutex_;
     mutable std::unordered_map<ChunkKey, Overrides> loaded_;
     mutable std::unordered_set<ChunkKey> on_disk_;  ///< not read yet

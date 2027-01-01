@@ -266,8 +266,16 @@ DeepEdits::Value DeepEdits::terrain_value(const ChunkCell& cell) const {
     return static_cast<std::uint8_t>(terrain_.material(cell));
 }
 
-DeepEdits::Value DeepEdits::value_locked(const ChunkCell& cell, const Value& terrain) const {
-    return override_of(cell).value_or(terrain);
+std::vector<std::optional<DeepEdits::Value>> DeepEdits::overrides_of(std::span<const ChunkCell> cells) const {
+    std::vector<std::optional<Value>> out;
+    out.reserve(cells.size());
+    while (out.size() < cells.size()) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (const std::size_t end = std::min(cells.size(), out.size() + kAtOnce); out.size() < end;) {
+            out.push_back(override_of(cells[out.size()]));
+        }
+    }
+    return out;
 }
 
 void DeepEdits::store_locked(const ChunkCell& cell, const Value& value, const Value& terrain) {
@@ -312,16 +320,27 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
         cells.push_back(ball.cell_of(edit.id));
         wanted.push_back(edit.contents);
     }
-    const std::vector<Value> terrain = known_->values(cells);  // unlocked: it may take a while
-    const std::lock_guard<std::mutex> lock(mutex_);
-
-    std::vector<CellChange> changes;
-    std::vector<ChunkCell> changed;  // of the level it is at
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (value_locked(cells[i], terrain[i]) == wanted[i]) continue;
-        store_locked(cells[i], wanted[i], terrain[i]);
-        changes.push_back({cells[i], wanted[i]});
-        changed.push_back(cells[i]);
+    // One set() at a time. What takes long is worked out with the edits open
+    // to who reads them, which only this changes.
+    const std::lock_guard<std::mutex> setting(setting_);
+    std::vector<Stored> stored;
+    std::unordered_map<ChunkCell, Value> held;  // what those of `stored` hold by now
+    std::vector<ChunkCell> changed;             // of the level it is at
+    const auto store = [&](const ChunkCell& cell, Value value, Value terrain) {
+        stored.push_back({{cell, value}, terrain});
+        held.insert_or_assign(cell, value);
+        changed.push_back(cell);
+    };
+    const auto value_of = [&](const ChunkCell& cell, const std::optional<Value>& edited, Value terrain) {
+        const auto found = held.find(cell);
+        return found != held.end() ? found->second : edited.value_or(terrain);
+    };
+    {
+        const std::vector<Value> terrain = known_->values(cells);
+        const std::vector<std::optional<Value>> edited = overrides_of(cells);
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            if (value_of(cells[i], edited[i], terrain[i]) != wanted[i]) store(cells[i], wanted[i], terrain[i]);
+        }
     }
 
     for (int level = 0; level < kMaxChunkLevel && !changed.empty(); ++level) {
@@ -331,6 +350,7 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
         parents.erase(std::ranges::unique(parents).begin(), parents.end());
         changed.clear();
         const std::vector<Value> own = known_->values(parents);
+        const std::vector<std::optional<Value>> own_edited = overrides_of(parents);
         std::vector<ChunkCell> children;  // of them all, and where each one's end
         std::vector<std::size_t> ends;
         for (const ChunkCell& parent : parents) {
@@ -339,22 +359,30 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
             ends.push_back(children.size());
         }
         const std::vector<Value> generated = known_->values(children);
+        const std::vector<std::optional<Value>> edited = overrides_of(children);
         std::size_t at = 0;
         for (std::size_t p = 0; p < parents.size(); ++p) {
             std::vector<std::uint8_t> with;
             std::vector<std::uint8_t> without;
             for (; at < ends[p]; ++at) {
-                with.push_back(override_of(children[at]).value_or(generated[at]));
+                with.push_back(value_of(children[at], edited[at], generated[at]));
                 without.push_back(generated[at]);
             }
             // What most of its children hold; or the terrain's, if the
             // edits do not change that.
             const std::uint8_t most = majority(with);
             const Value value = most == majority(without) ? own[p] : most;
-            if (value_locked(parents[p], own[p]) == value) continue;
-            store_locked(parents[p], value, own[p]);
-            changes.push_back({parents[p], value});
-            changed.push_back(parents[p]);
+            if (value_of(parents[p], own_edited[p], own[p]) != value) store(parents[p], value, own[p]);
+        }
+    }
+
+    std::vector<CellChange> changes;
+    changes.reserve(stored.size());
+    for (std::size_t i = 0; i < stored.size();) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (const std::size_t end = std::min(stored.size(), i + kAtOnce); i < end; ++i) {
+            store_locked(stored[i].change.cell, stored[i].change.contents, stored[i].terrain);
+            changes.push_back(stored[i].change);
         }
     }
     return changes;

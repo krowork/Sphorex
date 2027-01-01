@@ -561,6 +561,32 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
 }
 
 std::size_t DeepWorld::explode(const Vec3& place, double tnt_kg) {
+    finish_explosions();
+    return blow_up(place, tnt_kg);
+}
+
+void DeepWorld::explode_meanwhile(const Vec3& place, double tnt_kg) {
+    blasts_.push_back({place, tnt_kg});
+    (void)go_on_exploding();
+}
+
+bool DeepWorld::go_on_exploding() {
+    if (blast_.valid()) {
+        if (blast_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return true;
+        blown_ = blast_.get() > 0 || blown_;
+    }
+    if (blasts_.empty()) return false;
+    const Charge next = blasts_.front();
+    blasts_.pop_front();
+    blast_ = std::async(std::launch::async, [this, next] { return blow_up(next.place, next.kg); });
+    return true;
+}
+
+void DeepWorld::finish_explosions() {
+    while (go_on_exploding()) blast_.wait();
+}
+
+std::size_t DeepWorld::blow_up(const Vec3& place, double tnt_kg) {
     write_fallen(std::nullopt);
     const std::vector<DeepCellId> cells = fall_->crater(place, tnt_kg);
     const std::vector<terrain::FallingPiece::Part> held = fall_->held_in(cells);
@@ -573,6 +599,7 @@ std::size_t DeepWorld::explode(const Vec3& place, double tnt_kg) {
 }
 
 std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t contents) {
+    finish_explosions();
     write_fallen(std::nullopt);  // or it would undo this
     const DeepBall& ball = terrain_->ball();
     const double step = 0.3 * ball.shell_thickness();
@@ -627,6 +654,7 @@ std::optional<DeepCellId> DeepWorld::room_at(const Hit& hit) const {
 }
 
 bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents) {
+    finish_explosions();
     write_fallen(std::nullopt);
     if (store_->set(id, contents).empty()) return false;
     if (contents == kWater) {
@@ -639,6 +667,7 @@ bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents) {
 }
 
 bool DeepWorld::flow(double seconds) {
+    if (exploding()) return false;
     if (flow_->still()) {
         flow_due_ = 0.0;
         return false;
@@ -733,6 +762,13 @@ void DeepWorld::search_for(double seconds) {
 }
 
 DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& watcher) {
+    Fallen out;
+    if (!go_on_exploding()) out = go_on_falling(seconds, watcher);
+    out.changed = std::exchange(blown_, false) || out.changed;
+    return out;
+}
+
+DeepWorld::Fallen DeepWorld::go_on_falling(double seconds, const std::optional<Vec3>& watcher) {
     if (watcher) fall_->keep_from(watcher);
     open_left();
     if (!writing_.empty()) {
@@ -784,6 +820,7 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
 }
 
 void DeepWorld::settle() {
+    finish_explosions();
     while (!settled()) (void)fall(1.0);
     falling_.clear();
 }

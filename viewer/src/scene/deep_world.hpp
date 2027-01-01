@@ -16,8 +16,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -196,6 +198,15 @@ public:
     /// crater away, and fall() has what they push over or leave loose fall.
     /// Returns how many cells they took.
     std::size_t explode(const Vec3& place, double tnt_kg);
+    /// explode() on another thread, for the frames to go on meanwhile: in fine
+    /// cells it takes some tenths of a second. One after another, in order;
+    /// fall() has each begin, and tells when its crater is in the world
+    /// (Fallen::changed). Until then what falls and the water that runs stay
+    /// where they are, and what edits the world (put(), fill(), explode(),
+    /// settle(), save()) waits for all those asked for.
+    void explode_meanwhile(const Vec3& place, double tnt_kg);
+    /// Whether any of those is not in the world yet.
+    [[nodiscard]] bool exploding() const noexcept { return blast_.valid() || !blasts_.empty(); }
     /// The cell that a new one goes in against what a ray hit: the one the
     /// ray came through. None if that holds neither air nor water.
     [[nodiscard]] std::optional<DeepCellId> room_at(const Hit& hit) const;
@@ -206,7 +217,7 @@ public:
     /// changed any cell.
     bool flow(double seconds);
     /// Whether no water is on its way.
-    [[nodiscard]] bool still() const noexcept { return flow_->still(); }
+    [[nodiscard]] bool still() const noexcept { return !exploding() && flow_->still(); }
     /// What fall() did.
     struct Fallen {
         bool changed = false;     ///< any cell, all of them in the world by now
@@ -226,10 +237,10 @@ public:
     /// How what falls is drawn (FallingCells::show_on_grid()).
     void show_falling_on_grid(bool on) noexcept { falling_.show_on_grid(on); }
     /// Whether nothing falls, nor may be about to.
-    [[nodiscard]] bool settled() const noexcept { return fall_->still() && writing_.empty() && opened_.empty(); }
+    [[nodiscard]] bool settled() const noexcept { return !exploding() && fall_->still() && writing_.empty() && opened_.empty(); }
     /// Whether fall() has nothing left to look for or to write: if anything,
     /// only to have what falls go on.
-    [[nodiscard]] bool only_falls() const noexcept { return fall_->searched() && writing_.empty() && opened_.empty(); }
+    [[nodiscard]] bool only_falls() const noexcept { return !exploding() && fall_->searched() && writing_.empty() && opened_.empty(); }
     /// Writes the edits, if they are kept, with what falls where it stops: a
     /// large tree in fine cells takes many seconds to.
     void save();
@@ -318,6 +329,20 @@ private:
     /// Looks for what is loose for so long (s).
     void search_for(double seconds);
     std::size_t stopped_ = 0;       ///< Fallen::stopped, once they are written
+    /// fall(), with no explosion going on.
+    Fallen go_on_falling(double seconds, const std::optional<Vec3>& watcher);
+    /// An explosion, whole: on either thread.
+    std::size_t blow_up(const Vec3& place, double tnt_kg);
+    /// Takes the explosion that is done and begins the next. True if one goes on.
+    bool go_on_exploding();
+    /// Waits for all those asked for.
+    void finish_explosions();
+    struct Charge {
+        Vec3 place;
+        double kg = 0.0;
+    };
+    std::deque<Charge> blasts_;  ///< not begun
+    bool blown_ = false;         ///< one changed cells, which fall() has not told yet
     FallingCells falling_;
     std::unique_ptr<ChunkSelection> selection_;
     std::unique_ptr<ChunkSelection> backdrop_selection_;
@@ -348,6 +373,10 @@ private:
     /// With pick_in_background (null without). Last: stopped before what
     /// its picks are made from goes.
     std::unique_ptr<LatestOnly<Ask, Picks>> picker_;
+    /// The explosion that goes on, and how many cells it took. While it does,
+    /// fall_, flow_ and what is to be written are its own: no other thread
+    /// looks at them. Last too: waited for before they go.
+    std::future<std::size_t> blast_;
 };
 
 /// The side planes of a camera's view, a little wider than the window, for

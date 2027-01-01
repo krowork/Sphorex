@@ -148,6 +148,71 @@ TEST_CASE(falling_cells_come_down_after_a_blast) {
     CHECK(p.world.settled() && p.at(p.up(8)) == kAir);
 }
 
+TEST_CASE(explosions_on_another_thread_are_as_those_waited_for) {
+    Pillar waited(9), meanwhile(9);
+    std::vector<Vec3> places;
+    for (const double ahead : {1.5, 4.0, 6.0}) {
+        const Vec3 over = waited.camera.eye + waited.camera.local().ahead * ahead;
+        const auto ground = waited.world.cast(over, -over.normalized(), 20.0);
+        CHECK(ground.has_value());
+        if (ground) places.push_back(ground->before);
+    }
+    for (Pillar* p : {&waited, &meanwhile}) p->world.settle();
+    std::size_t taken = 0;  // the next ones, of what the first left
+    for (const Vec3& place : places) taken += waited.world.explode(place, 60.0);
+    CHECK(taken > 20);
+    for (const Vec3& place : places) meanwhile.world.explode_meanwhile(place, 60.0);
+    CHECK(meanwhile.world.exploding() && !meanwhile.world.settled() && !meanwhile.world.only_falls());
+    // The world is looked at meanwhile; and an edit waits for all of them.
+    for (const Vec3& place : places) (void)meanwhile.world.cast_to_dig(place, -place.normalized(), 10.0);
+    CHECK(!meanwhile.world.still() && !meanwhile.world.flow(0.1));
+    CHECK(!meanwhile.world.put(meanwhile.up(200), kAir));
+    CHECK(!meanwhile.world.exploding());
+    CHECK(meanwhile.world.edits().edit_count() == waited.world.edits().edit_count());
+    const DeepCamera::Frame l = waited.camera.local();
+    std::size_t air = 0;
+    for (double x = -4.0; x < 12.0; x += 0.45) {
+        for (double y = -7.0; y < 7.0; y += 0.45) {
+            for (double z = -9.0; z < 3.0; z += 0.45) {
+                const Vec3 at = waited.camera.eye + l.ahead * x + l.right * y + l.up * z;
+                const std::uint8_t holds = waited.world.contents(at);
+                CHECK(meanwhile.world.contents(at) == holds);
+                air += holds == kAir ? 1 : 0;
+            }
+        }
+    }
+    CHECK(air > 0);
+    // It is told of, once, and all comes to rest.
+    CHECK(meanwhile.world.fall(0.0).changed);
+    for (int i = 0; i < 5'000 && !meanwhile.world.settled(); ++i) {
+        meanwhile.world.fall(1.0 / 60.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(meanwhile.world.settled());
+}
+
+TEST_CASE(explosions_go_on_with_the_frames_and_with_the_end) {
+    {
+        Pillar p(3);
+        p.world.settle();
+        p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 100.0);
+        bool told = false;
+        for (int i = 0; i < 10'000 && !told; ++i) {
+            const bool before = p.world.exploding();
+            told = p.world.fall(1.0 / 60.0).changed && before;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(told && !p.world.exploding() && p.world.edits().edit_count() > 20);
+        // Settled, those asked for are done too.
+        p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 4.0, 50.0);
+        p.world.settle();
+        CHECK(p.world.settled() && !p.world.exploding());
+    }
+    // Closed with one going on and another to begin.
+    Pillar p(3);
+    for (int i = 0; i < 2; ++i) p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 100.0);
+}
+
 TEST_CASE(falling_cells_have_the_faces_of_their_piece) {
     const DeepBall ball({.radius = 6.371e6, .depth = 45});
     const DeepCellId cell = *ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6);

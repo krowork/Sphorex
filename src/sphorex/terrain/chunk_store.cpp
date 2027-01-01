@@ -427,8 +427,8 @@ std::shared_ptr<ChunkCells> ChunkStore::generate(const ChunkGeometry& geometry, 
 
 ChunkStore::Edited ChunkStore::apply_edits(const Job& job, const ChunkGeometry& geometry, ChunkCells* fresh) {
     // The halo is the job's own or one held, which nothing changes: copied
-    // before the store is locked. The edits go in with it locked, as set()
-    // changes them.
+    // before the store is locked. Those that set() has changed by then go in;
+    // for the others, it changes the version or the chunk held after.
     Edited out;
     if (job.terrain_halo) out.halo = *job.terrain_halo;
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -481,36 +481,61 @@ std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t conte
 std::vector<CellChange> ChunkStore::set(std::span<const CellEdit> edits) {
     if (edits_ == nullptr) throw std::logic_error("ChunkStore::set: the store has no edits");
     const DeepBall& ball = terrain_.ball();
-    std::vector<CellChange> changes;
+    // One at a time, for the chunks to change in the order the edits do; but
+    // what takes long with the store open: the frames go on meanwhile. A chunk
+    // made meanwhile has some of the edits or none, and is put right below, if
+    // it is held by then, or by finish().
+    const std::lock_guard<std::mutex> setting(setting_);
+    std::vector<CellChange> changes = edits_->set(edits);
+    if (changes.empty()) return changes;
+    // By chunks, in the order they are first changed: the finest first.
+    std::vector<ChunkKey> touched;
+    std::unordered_map<ChunkKey, std::vector<CellChange>> by_chunk;
+    for (const CellChange& change : changes) {
+        const auto [found, first] = by_chunk.try_emplace(change.cell.key);
+        found->second.push_back(change);
+        if (first) touched.push_back(change.cell.key);
+    }
+    const std::size_t own = touched.size();
+    if (config_.meshes) {
+        // A neighbour's halo holds the cells on its edge.
+        std::unordered_set<ChunkKey> all(touched.begin(), touched.end());
+        for (const CellChange& change : changes) {
+            for (const ChunkCell& next : neighbour_cells(ball, change.cell)) {
+                if (all.insert(next.key).second) touched.push_back(next.key);
+            }
+        }
+    }
+    /// A chunk held, and with the changes (null: it had them).
+    struct Changed {
+        Packed before, after;
+    };
+    std::vector<Changed> chunks(own);
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        changes = edits_->set(edits);
-        if (changes.empty()) return changes;
-        ++version_;
-        // By chunks, in the order they are first changed: the finest first.
-        std::vector<ChunkKey> touched;
-        std::unordered_map<ChunkKey, std::vector<CellChange>> by_chunk;
-        for (const CellChange& change : changes) {
-            const auto [found, first] = by_chunk.try_emplace(change.cell.key);
-            found->second.push_back(change);
-            if (first) touched.push_back(change.cell.key);
+        for (std::size_t i = 0; i < own; ++i) {
+            if (const auto found = held_.find(touched[i]); found != held_.end()) chunks[i].before = found->second.cells;
         }
-        for (const ChunkKey& key : touched) {
-            const auto found = held_.find(key);
+    }
+    const auto change = [&](std::size_t i, Packed held) {
+        std::optional<PackedCells> cells = with_cells(*held, by_chunk.at(touched[i]));
+        chunks[i] = {std::move(held), cells ? std::make_shared<const PackedCells>(std::move(*cells)) : nullptr};
+    };
+    for (std::size_t i = 0; i < own; ++i) {
+        if (chunks[i].before) change(i, chunks[i].before);
+    }
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ++version_;
+        for (std::size_t i = 0; i < own; ++i) {
+            const auto found = held_.find(touched[i]);
             if (found == held_.end()) continue;
-            std::optional<PackedCells> cells = with_cells(*found->second.cells, by_chunk.at(key));
-            if (!cells) continue;
-            keep(key, std::make_shared<const PackedCells>(std::move(*cells)), nullptr, nullptr);
-            if (!config_.meshes) mark_ready(key);
+            if (found->second.cells != chunks[i].before) change(i, found->second.cells);  // made meanwhile, seldom
+            if (!chunks[i].after) continue;
+            keep(touched[i], std::move(chunks[i].after), nullptr, nullptr);
+            if (!config_.meshes) mark_ready(touched[i]);
         }
         if (config_.meshes) {
-            // A neighbour's halo holds the cells on its edge.
-            std::unordered_set<ChunkKey> all(touched.begin(), touched.end());
-            for (const CellChange& change : changes) {
-                for (const ChunkCell& next : neighbour_cells(ball, change.cell)) {
-                    if (all.insert(next.key).second) touched.push_back(next.key);
-                }
-            }
             for (const ChunkKey& key : touched) {
                 if (held_.contains(key)) schedule_remesh(key);
             }

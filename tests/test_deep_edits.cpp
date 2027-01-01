@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace sphorex;
@@ -446,6 +448,59 @@ TEST_CASE(chunk_store_generates_what_is_asked) {
     ChunkStore plain(terrain, nullptr, {.threads = 1});
     CHECK_THROWS(plain.set(next, kAir));
     CHECK_THROWS(plain.request(std::vector<ChunkKey>{ChunkKey{0, 0, 48, 45, 0}}));
+}
+
+TEST_CASE(chunk_store_is_edited_while_it_is_read_and_made) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    const Vec3 dir = land();
+    // Dug a part at a time on a thread of its own, some of it filled again,
+    // while its chunks are made, dropped, made again and read.
+    const std::vector<DeepCellId> cells = box(dir, 1.0, 8.0);
+    std::vector<ChunkKey> keys;
+    for (const DeepCellId& id : cells) {
+        for (int level = 0; level <= 2; ++level) {
+            const ChunkKey key = ball.chunk_of(id, level);
+            if (std::ranges::find(keys, key) == keys.end()) keys.push_back(key);
+        }
+    }
+    const auto dig = [&](ChunkStore& store) {
+        for (std::size_t i = 0; i < cells.size(); i += 40) {
+            std::vector<CellEdit> edits;
+            for (std::size_t k = i; k < std::min(cells.size(), i + 60); ++k) edits.push_back({cells[k], k % 7 == 0 ? kRock : kAir});
+            store.set(edits);
+        }
+    };
+    DeepEdits edits(terrain), alone(terrain);
+    ChunkStore store(terrain, &edits, {.threads = 3, .meshes = true});
+    ChunkStore calm(terrain, &alone, {.threads = 3, .meshes = true});
+    std::atomic<bool> done{false};
+    std::thread digger([&] {
+        dig(store);
+        done = true;
+    });
+    for (std::size_t round = 0; !done || round < 3; ++round) {
+        store.renew();
+        store.request(keys);
+        for (const DeepCellId& id : cells) {
+            const auto held = store.find_cell(ball.cell_of(id));
+            CHECK(!held || *held == kAir || *held == kRock);
+            (void)edits.contents(ball.cell_of(id));
+        }
+        (void)store.take_ready();
+    }
+    digger.join();
+    store.wait_idle();
+    dig(calm);
+    calm.request(keys);
+    calm.wait_idle();
+    CHECK(edits.edit_count() == alone.edit_count() && edits.edit_count() > 0);
+    for (const ChunkKey& key : keys) {
+        const ChunkStore::Cells mine = store.find(key), its = calm.find(key);
+        CHECK(mine != nullptr && its != nullptr && mine->uniform == its->uniform && mine->cells == its->cells);
+        const auto mesh = store.find_mesh(key), other = calm.find_mesh(key);
+        CHECK(mesh != nullptr && other != nullptr && mesh->opaque == other->opaque);
+    }
 }
 
 TEST_CASE(chunk_store_keeps_what_it_has_room_for) {

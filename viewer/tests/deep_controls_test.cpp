@@ -161,8 +161,8 @@ TEST_CASE(deep_walker_never_goes_into_rock) {
     const Vec3 right = camera.frame().right;
     for (const double across : {-6.0, -3.0, 0.0, 3.0, 6.0}) {
         const Vec3 at = camera.eye + ahead * 3.0 + right * across;
-        world.fill(at, 1.6, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
-        world.fill(at - camera.eye.normalized() * 1.2, 1.6, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
+        world.changes().fill(at, 1.6, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
+        world.changes().fill(at - camera.eye.normalized() * 1.2, 1.6, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
     }
     const Vec3 start = camera.eye;
     DeepInput forward;
@@ -184,7 +184,7 @@ TEST_CASE(deep_world_tells_solid_from_air_and_water) {
     const Vec3 down = -camera.eye.normalized();
     CHECK(!world.solid(camera.eye));
     CHECK(world.solid(camera.eye + down * 4.0));
-    world.fill(camera.eye + down * 4.0, 1.0, static_cast<std::uint8_t>(terrain::DeepMaterial::Water));
+    world.changes().fill(camera.eye + down * 4.0, 1.0, static_cast<std::uint8_t>(terrain::DeepMaterial::Water));
     CHECK(!world.solid(camera.eye + down * 4.0) && world.in_water(camera.eye + down * 4.0));
     CHECK(!world.solid(camera.eye * 2.0));  // out of the ball
 }
@@ -357,7 +357,7 @@ TEST_CASE(deep_walker_slides_along_a_wall) {
         constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
         for (double t = -20.0; t <= 20.0; t += 1.0) {
             for (const double over : {-1.5, 0.0, 1.5}) {
-                world.fill(camera.eye + level * 4.0 + along * t + up * over, 1.2, kRock);
+                world.changes().fill(camera.eye + level * 4.0 + along * t + up * over, 1.2, kRock);
             }
         }
         const Vec3 start = camera.eye;
@@ -383,7 +383,7 @@ TEST_CASE(deep_walker_falls_onto_a_thin_floor) {
     // eye 200 m over it, falling in slow frames (0.1 s): some 4 m each by
     // the end, more than the floor's thickness.
     const Vec3 floor = camera.eye + up * 150.0;
-    world.fill(floor, 1.0, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
+    world.changes().fill(floor, 1.0, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
     camera.eye = floor + up * 200.0;
     DeepWalker walker;
     walker.step(world, camera, walk_switch(), 0.1);

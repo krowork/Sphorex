@@ -6,24 +6,19 @@
 
 #include "scene/chunk_drawing.hpp"
 #include "scene/deep_camera.hpp"
-#include "scene/falling_cells.hpp"
+#include "scene/deep_changes.hpp"
 #include "scene/flat_key_map.hpp"
 
 #include <sphorex/sphorex.hpp>
 #include <sphorex/terrain.hpp>
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
-#include <functional>
-#include <future>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -74,6 +69,9 @@ public:
     /// share at a lower priority (kChunksPriority first).
     [[nodiscard]] WorkPool& pool() const noexcept { return store_->pool(); }
     static constexpr int kChunksPriority = 0;
+    /// What digs, puts and blows up its cells, and has what then falls and runs go on.
+    [[nodiscard]] DeepChanges& changes() noexcept { return *changes_; }
+    [[nodiscard]] const DeepChanges& changes() const noexcept { return *changes_; }
     [[nodiscard]] const DeepWorldOptions& options() const noexcept { return options_; }
     /// The trees have, or have shed, their leaves (procgen::TreeLeaves): those
     /// drawn stay as they are until each chunk is made again.
@@ -191,72 +189,9 @@ public:
     /// run back in (terrain::WaterFlow::fed()), what is solid behind it, if
     /// anything is within the distance.
     [[nodiscard]] std::optional<Hit> cast_to_dig(const Vec3& from, const Vec3& direction, double distance) const;
-    /// Sets the cells within a ball (m) to some contents. Returns how many
-    /// changed. Water runs into what it opens, and out of what it pours
-    /// (flow()), as with put().
-    std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
-    /// So many kilograms of TNT go off at a place: they take the cells of a
-    /// crater away, and fall() has what they push over or leave loose fall.
-    /// Returns how many cells they took.
-    std::size_t explode(const Vec3& place, double tnt_kg);
-    /// explode() on another thread, for the frames to go on meanwhile: in fine
-    /// cells it takes some tenths of a second. One after another, in order;
-    /// fall_meanwhile() has each begin, and tells when its crater is in the
-    /// world (Fallen::changed). Until then what falls and the water that runs
-    /// stay where they are, and all that edits the world waits for those asked for.
-    void explode_meanwhile(const Vec3& place, double tnt_kg);
-    /// Whether any of those is not in the world yet.
-    [[nodiscard]] bool exploding() const noexcept { return blasting_ || std::ranges::any_of(jobs_, &Job::blast); }
     /// The cell that a new one goes in against what a ray hit: the one the
     /// ray came through. None if that holds neither air nor water.
     [[nodiscard]] std::optional<DeepCellId> room_at(const Hit& hit) const;
-    /// Sets what a cell holds. True if it changed.
-    bool put(const DeepCellId& cell, std::uint8_t contents);
-    /// put() and fill(), for no frame to wait for them: with anything being
-    /// worked out or written (fall_meanwhile()) they wait for it on that
-    /// thread, in order with the explosions, and are told of once in the world
-    /// (Fallen::changed, and Fallen::put). Else one cell is put at once.
-    /// False if it is known by now that they change nothing.
-    bool put_meanwhile(const DeepCellId& cell, std::uint8_t contents);
-    bool fill_meanwhile(const Vec3& centre, double radius, std::uint8_t contents);
-    /// Has the water that the edits let loose go on for some seconds (0 or
-    /// more), a part of it at a time so that it is seen to run. True if it
-    /// changed any cell.
-    bool flow(double seconds);
-    /// Whether no water is on its way.
-    [[nodiscard]] bool still() const noexcept { return !working() && flow_->still(); }
-    /// What fall() did.
-    struct Fallen {
-        bool changed = false;     ///< any cell, all of them in the world by now
-        std::size_t stopped = 0;  ///< cells of the pieces that stopped
-        bool put = false;         ///< something other than air, by put_meanwhile() or fill_meanwhile(), after a wait
-    };
-    /// Has what the edits left with nothing to hold it up (terrain::CellFall)
-    /// fall for some seconds more, and looks for more of it, a part at a time.
-    /// The cells it leaves and those it stops in are written over some frames,
-    /// for them to stay short: the rest goes on falling meanwhile, and what was
-    /// let loose just now waits for its own where it is, unless it is of so many
-    /// that it would be for seconds.
-    /// Trees fall away from `watcher`, who is looking, if they may.
-    Fallen fall(double seconds, const std::optional<Vec3>& watcher = std::nullopt);
-    /// fall(), and flow() with it, on another thread, a step at a time, for no
-    /// frame to wait for it: asked for every frame, it begins the next step
-    /// once one is over, of all the seconds since. Tells what those that are over
-    /// did, and has falling() go on. What edits the world, and fall() and flow(),
-    /// waits for the step that goes on.
-    Fallen fall_meanwhile(double seconds, const std::optional<Vec3>& watcher = std::nullopt);
-    /// Has it all fall at once.
-    void settle();
-    /// What falls, as it is drawn.
-    [[nodiscard]] std::vector<FallingCells::Look> falling() const { return falling_seen_.looks(); }
-    /// How what falls is drawn (FallingCells::show_on_grid()).
-    void show_falling_on_grid(bool on) noexcept { on_grid_ = on; }
-    /// Whether nothing falls, nor may be about to, nor is being looked for
-    /// (fall_meanwhile()).
-    [[nodiscard]] bool settled() const noexcept { return !working() && rests(); }
-    /// Whether fall() has nothing left to look for or to write: if anything,
-    /// only to have what falls go on.
-    [[nodiscard]] bool only_falls() const noexcept { return !working() && fall_->searched() && writing_.empty() && opened_.empty(); }
     /// Writes the edits, if they are kept, with what falls where it stops: a
     /// large tree in fine cells takes many seconds to.
     void save();
@@ -317,83 +252,6 @@ private:
     std::shared_ptr<const terrain::DeepTerrain> terrain_;
     std::unique_ptr<terrain::DeepEdits> edits_;
     std::unique_ptr<terrain::ChunkStore> store_;
-    std::unique_ptr<terrain::WaterFlow> flow_;
-    double flow_due_ = 0.0;  ///< cells it may fill, of a part of one
-    std::unique_ptr<terrain::CellFall> fall_;
-    void write_later(std::span<const terrain::CellEdit> edits);
-    /// Writes what fall_ gave to be, for this long at least (s; all if none).
-    void write_fallen(std::optional<double> seconds);
-    std::vector<terrain::CellEdit> writing_;  ///< from written_ on
-    std::size_t written_ = 0;
-    static constexpr std::size_t kWriteCells = 48;
-    std::size_t write_cells_ = kWriteCells;  ///< written at a time now
-    /// A piece let loose, and how many of writing_ are to be written for its
-    /// cells to be gone from where it was. One of very many falls meanwhile, from
-    /// the top down.
-    struct Leaving {
-        std::uint64_t number = 0;
-        std::size_t until = 0;
-    };
-    std::vector<Leaving> leaving_;
-    std::uint64_t last_piece_ = 0;  ///< the last number known of fall_'s
-    /// Those that the search let loose since know_pieces(), to leaving_.
-    void find_let_loose();
-    void know_pieces();
-    /// What fall_ reads of the chunks that the store does not hold: the terrain
-    /// alone, which the edits are looked for over.
-    struct ReadChunk {
-        std::size_t read = 0;  ///< cells of it, one by one
-        std::optional<ChunkCells> cells;
-    };
-    std::unordered_map<ChunkKey, ReadChunk> read_chunks_;
-    [[nodiscard]] std::uint8_t read_for_fall(const DeepCellId& id);
-    double searching_s_ = 0.0;  ///< how long fall_ has been looking for what is loose
-    std::vector<DeepCellId> left_;  ///< the cells it left, until they are written
-    /// And then, until the water beside them is looked for, to run in.
-    std::vector<DeepCellId> opened_;
-    void open_left();
-    /// Looks for what is loose for so long (s).
-    void search_for(double seconds);
-    std::size_t stopped_ = 0;       ///< Fallen::stopped, once they are written
-    /// fall() and flow() themselves: on either thread.
-    Fallen go_on_falling(double seconds, const std::optional<Vec3>& watcher);
-    bool go_on_flowing(double seconds);
-    /// settled(), for who goes on with it.
-    [[nodiscard]] bool rests() const noexcept { return fall_->still() && writing_.empty() && opened_.empty(); }
-    /// An explosion, whole: on either thread.
-    std::size_t blow_up(const Vec3& place, double tnt_kg);
-    /// put() and fill() themselves: on either thread.
-    bool put_now(const DeepCellId& id, std::uint8_t contents);
-    std::size_t fill_now(const Vec3& centre, double radius, std::uint8_t contents);
-    /// What was done on the other thread.
-    struct Done {
-        Fallen fallen;
-        double seconds = 0.0;  ///< of falling
-        std::optional<std::vector<FallingCells::Look>> looks;  ///< but after a Job
-    };
-    /// Takes what is done there and begins the next job, if any waits.
-    /// True if anything goes on.
-    bool go_on_working();
-    [[nodiscard]] bool working() const noexcept { return work_.valid() || !jobs_.empty(); }
-    /// Waits for it all, and for the jobs asked for.
-    void finish_work();
-    /// An explosion or an edit, to be made there.
-    struct Job {
-        std::function<bool()> run;  ///< true if it changed any cell
-        bool blast = false;
-        bool puts = false;  ///< something other than air
-    };
-    void ask(Job job);
-    std::deque<Job> jobs_;       ///< not begun
-    bool blasting_ = false;      ///< work_ is an explosion
-    bool on_job_ = false;        ///< or any job
-    Fallen untold_;              ///< of what work_ did, until fall_meanwhile() or fall() tells
-    double due_s_ = 0.0;         ///< that fall_meanwhile() has not begun to work out
-    double working_s_ = 0.0;     ///< and that work_ is of
-    bool calm_ = false;          ///< a step was made since all was settled
-    bool on_grid_ = true;        ///< show_falling_on_grid(), from the next step on
-    FallingCells falling_;
-    FallingSeen falling_seen_;
     std::unique_ptr<ChunkSelection> selection_;
     std::unique_ptr<ChunkSelection> backdrop_selection_;
     std::unique_ptr<ChunkSelection> casters_selection_;
@@ -423,10 +281,8 @@ private:
     /// With pick_in_background (null without). Last: stopped before what
     /// its picks are made from goes.
     std::unique_ptr<LatestOnly<Ask, Picks>> picker_;
-    /// A job or a step of what falls, going on. While it does, fall_,
-    /// flow_, falling_ and what is to be written are its own: no other thread
-    /// changes them. Last too: waited for before they go.
-    std::future<Done> work_;
+    /// Last too: waits for what goes on in the store before that goes.
+    std::unique_ptr<DeepChanges> changes_;
 };
 
 /// The side planes of a camera's view, a little wider than the window, for

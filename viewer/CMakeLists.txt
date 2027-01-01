@@ -11,6 +11,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/blast_looks.cpp
     src/scene/cell_outline.cpp
     src/scene/deep_camera.cpp
+    src/scene/deep_changes.cpp
     src/scene/deep_clouds.cpp
     src/scene/deep_controls.cpp
     src/scene/deep_eye.cpp

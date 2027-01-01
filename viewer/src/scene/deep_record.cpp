@@ -33,7 +33,7 @@ constexpr double kDegree = std::numbers::pi / 180.0;
 bool dig(DeepWorld& world, const DeepCamera& camera) {
     const auto hit = world.cast_to_dig(camera.eye, camera.frame().ahead, kBlastReachM);
     if (!hit) return false;
-    world.fill(hit->point, kDigRadius, static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
+    world.changes().fill(hit->point, kDigRadius, static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
     return true;
 }
 
@@ -102,7 +102,7 @@ DeepRecorder::Moved DeepRecorder::step_ground(const RecordScene& scene) const {
     if (options_.record_blast_kg > 0.0 && saved_ <= 1) {
         if (const auto hit = scene.world.cast_to_dig(scene.camera.eye, scene.camera.frame().ahead, kBlastReachM)) {
             blast = Blast{hit->before, options_.record_blast_kg};
-            dug = scene.world.explode(blast->place, blast->kg) > 0 || dug;
+            dug = scene.world.changes().explode(blast->place, blast->kg) > 0 || dug;
         }
     }
     if (options_.record_fall_s > 0.0) {
@@ -111,16 +111,16 @@ DeepRecorder::Moved DeepRecorder::step_ground(const RecordScene& scene) const {
         const Vec3 beside = scene.camera.eye + scene.camera.frame().right * kBesideM;
         // What takes some frames in the window, in this one.
         const auto finish = [&] {
-            while (!scene.world.only_falls()) dug = scene.world.fall(0.0, beside).changed || dug;
+            while (!scene.world.changes().only_falls()) dug = scene.world.changes().fall(0.0, beside).changed || dug;
         };
         finish();
-        (void)scene.world.fall(options_.record_fall_s, beside);
+        (void)scene.world.changes().fall(options_.record_fall_s, beside);
         finish();
     } else {
-        scene.world.settle();
+        scene.world.changes().settle();
     }
     // All the water that runs in, before the frame.
-    while (!scene.world.still()) scene.world.flow(1.0);
+    while (!scene.world.changes().still()) scene.world.changes().flow(1.0);
     if (options_.record_walk_m > 0.0) {
         // On foot, along the heading, as W does, at the walker's speed.
         const double seconds = options_.record_walk_m / scene.walker.speed();

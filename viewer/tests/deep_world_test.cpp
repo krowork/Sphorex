@@ -109,8 +109,8 @@ TEST_CASE(deep_world_stands_digs_and_keeps) {
         CHECK(world.edits().contents(world.ball().cell_of(hit->cell)) != kAir);
         CHECK(!world.cast(camera.eye, camera.eye.normalized(), 10.0));  // the sky
 
-        CHECK(world.fill(hit->point, 1.5, kAir) > 0);
-        CHECK(world.fill(hit->point, 1.5, kAir) == 0);
+        CHECK(world.changes().fill(hit->point, 1.5, kAir) > 0);
+        CHECK(world.changes().fill(hit->point, 1.5, kAir) == 0);
         dug = hit->point;
         const auto deeper = world.cast(camera.eye, down, 10.0);
         CHECK(deeper && (camera.eye - deeper->point).length() > (camera.eye - hit->point).length() + 0.5);
@@ -135,8 +135,8 @@ TEST_CASE(deep_world_puts_and_takes_a_cell) {
     if (!room) return;
     const ChunkCell cell = world.ball().cell_of(*room);
     CHECK(world.edits().contents(cell) == kAir);
-    CHECK(world.put(*room, rock));
-    CHECK(!world.put(*room, rock));
+    CHECK(world.changes().put(*room, rock));
+    CHECK(!world.changes().put(*room, rock));
     CHECK(world.edits().contents(cell) == rock && world.edits().edit_count() == 1);
     const auto on_it = world.cast(camera.eye, down, 12.0);
     CHECK(on_it && on_it->cell == *room);
@@ -152,7 +152,7 @@ TEST_CASE(deep_world_puts_and_takes_a_cell) {
     CHECK(walker.occupies(world, camera, *world.ball().locate(camera.eye)));
     CHECK(!walker.occupies(world, camera, *room));
 
-    CHECK(world.put(*room, kAir));
+    CHECK(world.changes().put(*room, kAir));
     CHECK(world.edits().edit_count() == 0);
 }
 
@@ -337,16 +337,16 @@ TEST_CASE(deep_world_lets_the_sea_into_what_is_dug) {
         (world.in_water(middle * (ground.sea_radius() - 0.6)) ? wet : dry) = middle;
     }
     const Vec3 shore = dry * ground.sea_radius();
-    CHECK(world.still() && !world.flow(1.0));
-    CHECK(world.fill(shore, 2.5, kAir) > 0);
-    CHECK(!world.still());
-    CHECK(!world.flow(0.0));
+    CHECK(world.changes().still() && !world.changes().flow(1.0));
+    CHECK(world.changes().fill(shore, 2.5, kAir) > 0);
+    CHECK(!world.changes().still());
+    CHECK(!world.changes().flow(0.0));
     int steps = 0;
-    while (!world.still() && steps < 10'000) {
-        world.flow(1.0 / 60.0);
+    while (!world.changes().still() && steps < 10'000) {
+        world.changes().flow(1.0 / 60.0);
         ++steps;
     }
-    CHECK(world.still() && steps > 3);
+    CHECK(world.changes().still() && steps > 3);
     const Vec3 under = shore - dry * 1.3;
     CHECK(world.in_water(under));
     // Through the sea's water a ray digs the floor; it is met by the others.

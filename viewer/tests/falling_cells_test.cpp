@@ -37,7 +37,7 @@ struct Pillar {
         const Vec3 place = camera.eye + camera.local().ahead * 3.0;
         foot = world.cast(place + place.normalized() * 5.0, -place.normalized(), 20.0)->cell;
         while (at(foot) != kAir) ++foot.shell;
-        for (std::uint32_t n = 0; n < high; ++n) world.put(up(n), kRock);
+        for (std::uint32_t n = 0; n < high; ++n) world.changes().put(up(n), kRock);
     }
     DeepCellId up(std::uint32_t n) const {
         DeepCellId id = foot;
@@ -45,26 +45,26 @@ struct Pillar {
         return id;
     }
     std::uint8_t at(const DeepCellId& id) { return world.edits().contents(world.ball().cell_of(id)); }
-    void dig(const DeepCellId& id) { world.put(id, kAir); }
+    void dig(const DeepCellId& id) { world.changes().put(id, kAir); }
 };
 
 }  // namespace
 
 TEST_CASE(falling_cells_fall_in_the_world_and_are_kept) {
     Pillar p(6);
-    CHECK(p.world.fall(0.02).changed == false);
-    while (!p.world.settled()) p.world.fall(0.02);
+    CHECK(p.world.changes().fall(0.02).changed == false);
+    while (!p.world.changes().settled()) p.world.changes().fall(0.02);
     p.dig(p.up(0));
     p.dig(p.up(1));
-    DeepWorld::Fallen first;  // looked for so long a frame at most
-    for (int i = 0; i < 1000 && !first.changed; ++i) first = p.world.fall(0.02);
+    DeepChanges::Fallen first;  // looked for so long a frame at most
+    for (int i = 0; i < 1000 && !first.changed; ++i) first = p.world.changes().fall(0.02);
     CHECK(first.changed && first.stopped == 0);
-    CHECK(p.at(p.up(5)) == kAir && p.world.falling().size() == 1);
+    CHECK(p.at(p.up(5)) == kAir && p.world.changes().falling().size() == 1);
     double down = 0.0;
     std::size_t stopped = 0;
     for (int i = 0; i < 100 && stopped == 0; ++i) {
-        stopped = p.world.fall(0.02).stopped;
-        const std::vector<FallingCells::Look> looks = p.world.falling();
+        stopped = p.world.changes().fall(0.02).stopped;
+        const std::vector<FallingCells::Look> looks = p.world.changes().falling();
         CHECK(looks.size() == 1);
         if (looks.empty()) return;
         const FallingCells::Look& look = looks.front();
@@ -80,12 +80,12 @@ TEST_CASE(falling_cells_fall_in_the_world_and_are_kept) {
     CHECK_NEAR(down, 2.0 * p.world.ball().shell_thickness(), 1e-9);
     CHECK(p.at(p.up(0)) == kRock && p.at(p.up(3)) == kRock && p.at(p.up(4)) == kAir);
     // Drawn some more, whole where it stopped, and then no more.
-    for (int i = 0; i < 12; ++i) p.world.fall(0.02);
-    CHECK(p.world.falling().size() == 1);
-    CHECK_NEAR(p.world.falling().front().share, 1.0, 0.0);
-    CHECK_NEAR(p.world.falling().front().next, down, 1e-9);
-    for (int i = 0; i < 30; ++i) p.world.fall(0.02);
-    CHECK(p.world.falling().empty() && p.world.settled());
+    for (int i = 0; i < 12; ++i) p.world.changes().fall(0.02);
+    CHECK(p.world.changes().falling().size() == 1);
+    CHECK_NEAR(p.world.changes().falling().front().share, 1.0, 0.0);
+    CHECK_NEAR(p.world.changes().falling().front().next, down, 1e-9);
+    for (int i = 0; i < 30; ++i) p.world.changes().fall(0.02);
+    CHECK(p.world.changes().falling().empty() && p.world.changes().settled());
 }
 
 TEST_CASE(falling_cells_stop_before_they_are_saved) {
@@ -93,12 +93,12 @@ TEST_CASE(falling_cells_stop_before_they_are_saved) {
     DeepWorldOptions options;
     options.edits = folder;
     Pillar p(5, options);
-    p.world.settle();
+    p.world.changes().settle();
     p.dig(p.up(0));
-    while (!p.world.fall(0.02).changed && !p.world.settled()) {}
-    CHECK(!p.world.settled());
+    while (!p.world.changes().fall(0.02).changed && !p.world.changes().settled()) {}
+    CHECK(!p.world.changes().settled());
     p.world.save();
-    CHECK(p.world.settled() && p.world.falling().empty());
+    CHECK(p.world.changes().settled() && p.world.changes().falling().empty());
     CHECK(p.at(p.up(0)) == kRock && p.at(p.up(3)) == kRock && p.at(p.up(4)) == kAir);
     std::filesystem::remove_all(folder);
 }
@@ -106,35 +106,35 @@ TEST_CASE(falling_cells_stop_before_they_are_saved) {
 TEST_CASE(falling_cells_are_not_waited_for_if_nothing_is_kept) {
     // The viewer closes at once, with a tree midway down.
     Pillar p(5);
-    p.world.settle();
+    p.world.changes().settle();
     p.dig(p.up(0));
-    while (!p.world.fall(0.02).changed && !p.world.settled()) {}
+    while (!p.world.changes().fall(0.02).changed && !p.world.changes().settled()) {}
     p.world.save();
-    CHECK(!p.world.settled());
+    CHECK(!p.world.changes().settled());
 }
 
 TEST_CASE(falling_cells_come_down_after_a_blast) {
     Pillar p(9);
-    while (!p.world.settled()) p.world.fall(0.02);
+    while (!p.world.changes().settled()) p.world.changes().fall(0.02);
     const Vec3 ahead = p.camera.local().ahead;
     // Beside its foot, on the side of the eye.
     const Vec3 beside = p.camera.eye + ahead * 1.5;
     const auto ground = p.world.cast(beside, -beside.normalized(), 20.0);
     CHECK(ground.has_value());
     if (!ground) return;
-    const std::size_t taken = p.world.explode(ground->before, 100.0);
+    const std::size_t taken = p.world.changes().explode(ground->before, 100.0);
     CHECK(taken > 20 && taken < 1'000);
-    CHECK(!p.world.settled() && p.world.contents(ground->point) == kAir);
+    CHECK(!p.world.changes().settled() && p.world.contents(ground->point) == kAir);
     // What it throws is drawn flying, in every frame of its way, whatever is being written.
     std::size_t flying = 0, stuck = 0;
     double before = 0.0;
     std::uint64_t followed = 0;
     std::set<std::shared_ptr<const ChunkMesh>> in;  // the cells it was drawn in
-    for (int i = 0; i < 5'000 && !p.world.settled(); ++i) {
-        p.world.fall(1.0 / 60.0);
+    for (int i = 0; i < 5'000 && !p.world.changes().settled(); ++i) {
+        p.world.changes().fall(1.0 / 60.0);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));  // their meshes are made on other threads
         std::size_t now = 0;
-        for (const FallingCells::Look& look : p.world.falling()) {
+        for (const FallingCells::Look& look : p.world.changes().falling()) {
             if (!look.flown || look.stopped) continue;
             ++now;
             if (followed == 0) followed = look.number;
@@ -147,7 +147,7 @@ TEST_CASE(falling_cells_come_down_after_a_blast) {
         flying = std::max(flying, now);
     }
     CHECK(flying > 3 && before > 1.0 && stuck <= 1 && in.size() > 2);
-    CHECK(p.world.settled() && p.at(p.up(8)) == kAir);
+    CHECK(p.world.changes().settled() && p.at(p.up(8)) == kAir);
 }
 
 TEST_CASE(explosions_on_another_thread_are_as_those_waited_for) {
@@ -159,17 +159,17 @@ TEST_CASE(explosions_on_another_thread_are_as_those_waited_for) {
         CHECK(ground.has_value());
         if (ground) places.push_back(ground->before);
     }
-    for (Pillar* p : {&waited, &meanwhile}) p->world.settle();
+    for (Pillar* p : {&waited, &meanwhile}) p->world.changes().settle();
     std::size_t taken = 0;  // the next ones, of what the first left
-    for (const Vec3& place : places) taken += waited.world.explode(place, 60.0);
+    for (const Vec3& place : places) taken += waited.world.changes().explode(place, 60.0);
     CHECK(taken > 20);
-    for (const Vec3& place : places) meanwhile.world.explode_meanwhile(place, 60.0);
-    CHECK(meanwhile.world.exploding() && !meanwhile.world.settled() && !meanwhile.world.only_falls());
+    for (const Vec3& place : places) meanwhile.world.changes().explode_meanwhile(place, 60.0);
+    CHECK(meanwhile.world.changes().exploding() && !meanwhile.world.changes().settled() && !meanwhile.world.changes().only_falls());
     // The world is looked at meanwhile; and an edit waits for all of them.
     for (const Vec3& place : places) (void)meanwhile.world.cast_to_dig(place, -place.normalized(), 10.0);
-    CHECK(!meanwhile.world.still());
-    CHECK(!meanwhile.world.put(meanwhile.up(200), kAir));
-    CHECK(!meanwhile.world.exploding());
+    CHECK(!meanwhile.world.changes().still());
+    CHECK(!meanwhile.world.changes().put(meanwhile.up(200), kAir));
+    CHECK(!meanwhile.world.changes().exploding());
     CHECK(meanwhile.world.edits().edit_count() == waited.world.edits().edit_count());
     const DeepCamera::Frame l = waited.camera.local();
     std::size_t air = 0;
@@ -185,34 +185,34 @@ TEST_CASE(explosions_on_another_thread_are_as_those_waited_for) {
     }
     CHECK(air > 0);
     // It is told of, once, and all comes to rest.
-    CHECK(meanwhile.world.fall(0.0).changed);
-    for (int i = 0; i < 5'000 && !meanwhile.world.settled(); ++i) {
-        meanwhile.world.fall(1.0 / 60.0);
+    CHECK(meanwhile.world.changes().fall(0.0).changed);
+    for (int i = 0; i < 5'000 && !meanwhile.world.changes().settled(); ++i) {
+        meanwhile.world.changes().fall(1.0 / 60.0);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK(meanwhile.world.settled());
+    CHECK(meanwhile.world.changes().settled());
 }
 
 TEST_CASE(explosions_go_on_with_the_frames_and_with_the_end) {
     {
         Pillar p(3);
-        p.world.settle();
-        p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 100.0);
+        p.world.changes().settle();
+        p.world.changes().explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 100.0);
         bool told = false;
         for (int i = 0; i < 10'000 && !told; ++i) {
-            const bool before = p.world.exploding();
-            told = p.world.fall(1.0 / 60.0).changed && before;
+            const bool before = p.world.changes().exploding();
+            told = p.world.changes().fall(1.0 / 60.0).changed && before;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        CHECK(told && !p.world.exploding() && p.world.edits().edit_count() > 20);
+        CHECK(told && !p.world.changes().exploding() && p.world.edits().edit_count() > 20);
         // Settled, those asked for are done too.
-        p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 4.0, 50.0);
-        p.world.settle();
-        CHECK(p.world.settled() && !p.world.exploding());
+        p.world.changes().explode_meanwhile(p.camera.eye - p.camera.local().up * 4.0, 50.0);
+        p.world.changes().settle();
+        CHECK(p.world.changes().settled() && !p.world.changes().exploding());
     }
     // Closed with one going on and another to begin.
     Pillar p(3);
-    for (int i = 0; i < 2; ++i) p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 100.0);
+    for (int i = 0; i < 2; ++i) p.world.changes().explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 100.0);
 }
 
 TEST_CASE(falling_cells_have_the_faces_of_their_piece) {
@@ -344,7 +344,7 @@ TEST_CASE(deep_walker_rises_out_of_what_falls_on_it) {
     const Vec3 before = camera.eye;
     walker.rise_out(world, camera);
     CHECK(camera.eye == before);  // nothing there
-    world.fill(camera.eye, 3.0, kRock);
+    world.changes().fill(camera.eye, 3.0, kRock);
     CHECK(world.solid(camera.eye));
     walker.rise_out(world, camera);
     CHECK(!world.solid(camera.eye));
@@ -356,23 +356,23 @@ TEST_CASE(what_falls_on_another_thread_ends_as_what_is_waited_for) {
     // Too low to turn over: where that ends is by how long the steps are.
     Pillar waited(6), meanwhile(6);
     for (Pillar* p : {&waited, &meanwhile}) {
-        p->world.settle();
+        p->world.changes().settle();
         p->dig(p->up(0));
         p->dig(p->up(1));
     }
     std::size_t stopped = 0;
-    for (int i = 0; i < 5'000 && !waited.world.settled(); ++i) stopped += waited.world.fall(1.0 / 60.0).stopped;
-    CHECK(waited.world.settled() && stopped > 0);
+    for (int i = 0; i < 5'000 && !waited.world.changes().settled(); ++i) stopped += waited.world.changes().fall(1.0 / 60.0).stopped;
+    CHECK(waited.world.changes().settled() && stopped > 0);
     std::size_t its = 0, seen = 0;
     bool changed = false;
     double down = 0.0;
-    for (int i = 0; i < 5'000 && (!meanwhile.world.settled() || !meanwhile.world.falling().empty()); ++i) {
-        const DeepWorld::Fallen fallen = meanwhile.world.fall_meanwhile(1.0 / 60.0);
+    for (int i = 0; i < 5'000 && (!meanwhile.world.changes().settled() || !meanwhile.world.changes().falling().empty()); ++i) {
+        const DeepChanges::Fallen fallen = meanwhile.world.changes().fall_meanwhile(1.0 / 60.0);
         its += fallen.stopped;
         changed = changed || fallen.changed;
         // The world is looked at, as the frames do.
         (void)meanwhile.world.cast_to_dig(meanwhile.camera.eye, meanwhile.camera.local().ahead, 8.0);
-        for (const FallingCells::Look& look : meanwhile.world.falling()) {
+        for (const FallingCells::Look& look : meanwhile.world.changes().falling()) {
             ++seen;
             CHECK(look.down >= down);
             down = look.down;
@@ -380,23 +380,23 @@ TEST_CASE(what_falls_on_another_thread_ends_as_what_is_waited_for) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     CHECK(changed && its == stopped && seen > 10 && down > 0.0);
-    CHECK(meanwhile.world.settled() && meanwhile.world.still() && meanwhile.world.falling().empty());
+    CHECK(meanwhile.world.changes().settled() && meanwhile.world.changes().still() && meanwhile.world.changes().falling().empty());
     for (std::uint32_t n = 0; n < 6; ++n) CHECK(meanwhile.at(meanwhile.up(n)) == waited.at(waited.up(n)));
     CHECK(meanwhile.world.edits().edit_count() == waited.world.edits().edit_count());
     // Nothing more is told, nor begun.
-    const DeepWorld::Fallen after = meanwhile.world.fall_meanwhile(1.0 / 60.0);
-    CHECK(!after.changed && after.stopped == 0 && meanwhile.world.settled());
+    const DeepChanges::Fallen after = meanwhile.world.changes().fall_meanwhile(1.0 / 60.0);
+    CHECK(!after.changed && after.stopped == 0 && meanwhile.world.changes().settled());
 }
 
 TEST_CASE(the_world_is_edited_while_it_falls_on_another_thread) {
     Pillar p(12);
-    p.world.settle();
+    p.world.changes().settle();
     p.dig(p.up(0));
     // A blast, edits and water in the midst of it, and the end of it all at once.
     for (int i = 0; i < 300; ++i) {
-        p.world.fall_meanwhile(1.0 / 60.0, p.camera.eye);
-        if (i == 5) p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 60.0);
-        if (i == 40) p.world.put(p.up(20), kWater);
+        p.world.changes().fall_meanwhile(1.0 / 60.0, p.camera.eye);
+        if (i == 5) p.world.changes().explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 60.0);
+        if (i == 40) p.world.changes().put(p.up(20), kWater);
         if (i % 50 == 20) {
             const auto hit = p.world.cast_to_dig(p.camera.eye, -p.camera.local().up, 10.0);
             if (hit) {
@@ -406,12 +406,12 @@ TEST_CASE(the_world_is_edited_while_it_falls_on_another_thread) {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK(!p.world.exploding());
-    p.world.settle();
-    CHECK(p.world.settled() && p.world.falling().empty());
+    CHECK(!p.world.changes().exploding());
+    p.world.changes().settle();
+    CHECK(p.world.changes().settled() && p.world.changes().falling().empty());
     // Closed while it goes on.
-    p.world.put(p.up(25), kRock);
-    p.world.fall_meanwhile(1.0 / 60.0);
+    p.world.changes().put(p.up(25), kRock);
+    p.world.changes().fall_meanwhile(1.0 / 60.0);
 }
 
 TEST_CASE(falling_cells_are_seen_evenly_however_long_the_steps) {
@@ -493,60 +493,60 @@ TEST_CASE(falling_cells_are_seen_turned_and_flown_between_steps) {
 
 TEST_CASE(cells_are_put_in_their_turn_while_it_falls_on_another_thread) {
     Pillar p(6);
-    p.world.settle();
+    p.world.changes().settle();
     // With nothing going on, at once.
-    CHECK(p.world.put_meanwhile(p.up(20), kRock) && p.at(p.up(20)) == kRock);
-    CHECK(!p.world.put_meanwhile(p.up(20), kRock));
-    CHECK(p.world.put_meanwhile(p.up(20), kAir) && p.at(p.up(20)) == kAir);
-    p.world.settle();
+    CHECK(p.world.changes().put_meanwhile(p.up(20), kRock) && p.at(p.up(20)) == kRock);
+    CHECK(!p.world.changes().put_meanwhile(p.up(20), kRock));
+    CHECK(p.world.changes().put_meanwhile(p.up(20), kAir) && p.at(p.up(20)) == kAir);
+    p.world.changes().settle();
     // After an explosion, in the order asked for.
     const Vec3 place = p.camera.eye - p.camera.local().up * 1.5;
-    p.world.explode_meanwhile(place, 60.0);
-    CHECK(p.world.put_meanwhile(p.up(30), kRock));
-    CHECK(p.world.put_meanwhile(p.up(30), kAir));
-    CHECK(p.world.put_meanwhile(p.up(30), kRock));
-    CHECK(p.world.put_meanwhile(p.up(30), kAir));
-    CHECK(p.world.fill_meanwhile(place, 1.0, kRock));
-    CHECK(p.world.exploding() && !p.world.settled());
+    p.world.changes().explode_meanwhile(place, 60.0);
+    CHECK(p.world.changes().put_meanwhile(p.up(30), kRock));
+    CHECK(p.world.changes().put_meanwhile(p.up(30), kAir));
+    CHECK(p.world.changes().put_meanwhile(p.up(30), kRock));
+    CHECK(p.world.changes().put_meanwhile(p.up(30), kAir));
+    CHECK(p.world.changes().fill_meanwhile(place, 1.0, kRock));
+    CHECK(p.world.changes().exploding() && !p.world.changes().settled());
     bool put = false;
     for (int i = 0; i < 10'000 && !put; ++i) {
-        const DeepWorld::Fallen fallen = p.world.fall_meanwhile(1.0 / 60.0);
+        const DeepChanges::Fallen fallen = p.world.changes().fall_meanwhile(1.0 / 60.0);
         put = fallen.put && p.world.contents(place) == kRock;
         CHECK(!fallen.put || fallen.changed);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK(put && p.at(p.up(30)) == kAir && !p.world.exploding());
+    CHECK(put && p.at(p.up(30)) == kAir && !p.world.changes().exploding());
     // What is asked for last holds, over what fell.
-    p.world.settle();
+    p.world.changes().settle();
     p.dig(p.up(0));
     for (int i = 0; i < 40; ++i) {
-        p.world.put_meanwhile(p.up(0), i % 2 == 0 ? kRock : kAir);
-        p.world.fall_meanwhile(1.0 / 60.0);
+        p.world.changes().put_meanwhile(p.up(0), i % 2 == 0 ? kRock : kAir);
+        p.world.changes().fall_meanwhile(1.0 / 60.0);
     }
-    p.world.put_meanwhile(p.up(40), kRock);
-    p.world.settle();
-    CHECK(p.world.settled() && p.at(p.up(40)) == kRock);
+    p.world.changes().put_meanwhile(p.up(40), kRock);
+    p.world.changes().settle();
+    CHECK(p.world.changes().settled() && p.at(p.up(40)) == kRock);
 }
 
 TEST_CASE(what_turns_over_waits_for_none_of_what_is_written) {
     Pillar p(12);
-    p.world.show_falling_on_grid(false);
-    p.world.settle();
+    p.world.changes().show_falling_on_grid(false);
+    p.world.changes().settle();
     // A large ball in the air, which one cell beside it taken away lets loose.
     const DeepCamera::Frame l = p.camera.local();
     const Vec3 middle = p.camera.eye - l.ahead * 20.0 + l.up * 20.0;
-    CHECK(p.world.fill(middle, 7.0, kRock) > 500);
+    CHECK(p.world.changes().fill(middle, 7.0, kRock) > 500);
     const DeepCellId beside = *p.world.ball().locate(middle + l.up * 7.5);
-    p.world.put(beside, kRock);
-    p.world.settle();
+    p.world.changes().put(beside, kRock);
+    p.world.changes().settle();
     p.dig(p.up(0));
     const auto pillar = [&]() -> std::optional<FallingCells::Look> {
-        for (const FallingCells::Look& look : p.world.falling()) {
+        for (const FallingCells::Look& look : p.world.changes().falling()) {
             if (look.turn && !look.stopped) return look;
         }
         return std::nullopt;
     };
-    for (int i = 0; i < 2'000 && !(pillar() && pillar()->turn->angle > 0.05); ++i) p.world.fall(1.0 / 60.0);
+    for (int i = 0; i < 2'000 && !(pillar() && pillar()->turn->angle > 0.05); ++i) p.world.changes().fall(1.0 / 60.0);
     CHECK(pillar().has_value());
     p.dig(beside);
     // It goes on all the time that the ball is taken out of the grid.
@@ -554,15 +554,15 @@ TEST_CASE(what_turns_over_waits_for_none_of_what_is_written) {
     double angle = pillar() ? pillar()->turn->angle : 0.0;
     bool loose = false;
     for (int i = 0; i < 60; ++i) {  // long before it meets anything
-        p.world.fall(1.0 / 60.0);
+        p.world.changes().fall(1.0 / 60.0);
         const auto now = pillar();
         if (!now) break;
         ++frames;
         still += now->turn->angle == angle;
         angle = now->turn->angle;
-        loose = loose || p.world.falling().size() > 1;
+        loose = loose || p.world.changes().falling().size() > 1;
     }
     CHECK(loose && frames == 60 && still == 0);
-    p.world.settle();
-    CHECK(p.world.settled());
+    p.world.changes().settle();
+    CHECK(p.world.changes().settled());
 }

@@ -57,12 +57,12 @@ std::optional<CellSound> use_tool(DeepWorld& world, const DeepCamera& camera, co
     if (!aim || !aim->allowed) return std::nullopt;
     if (!tool.erase) {
         const auto material = static_cast<std::uint8_t>(tool.material);
-        if (!world.put_meanwhile(aim->cell, material)) return std::nullopt;
+        if (!world.changes().put_meanwhile(aim->cell, material)) return std::nullopt;
         return CellSound{.put = true};
     }
     const bool many = tool.erase_m > 0.0;
-    const bool done = many ? world.fill_meanwhile(aim->hit.point, 0.5 * tool.erase_m, kAir)
-                           : world.put_meanwhile(aim->cell, kAir);
+    const bool done = many ? world.changes().fill_meanwhile(aim->hit.point, 0.5 * tool.erase_m, kAir)
+                           : world.changes().put_meanwhile(aim->cell, kAir);
     return done ? std::optional(CellSound{.many = many}) : std::nullopt;
 }
 
@@ -99,7 +99,7 @@ bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, 
     }
     if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {
         const auto hit = world.cast(camera.eye, ahead, kEditReachM);
-        if (hit && world.fill_meanwhile(hit->before, kWaterRadius, kWater)) {
+        if (hit && world.changes().fill_meanwhile(hit->before, kWaterRadius, kWater)) {
             sound = CellSound{.put = true, .many = true};
             changed = true;
         }
@@ -113,7 +113,7 @@ std::optional<Blast> blow_up(DeepWorld& world, const DeepCamera& camera) {
     if (!hit) return std::nullopt;
     const bool large = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     const Blast blast{hit->before, large ? kLargeChargeKg : kChargeKg};
-    world.explode_meanwhile(blast.place, blast.kg);
+    world.changes().explode_meanwhile(blast.place, blast.kg);
     return blast;
 }
 

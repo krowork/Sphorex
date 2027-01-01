@@ -596,8 +596,8 @@ private:
 
     /// What nothing holds up falls, wherever it is seen from, and the water let loose runs.
     void fall(double dt) {
-        world_->show_falling_on_grid(view().fades_in(world_->ball().shell_thickness()));
-        const DeepWorld::Fallen fallen = world_->fall_meanwhile(dt, eye_.camera.eye);
+        world_->changes().show_falling_on_grid(view().fades_in(world_->ball().shell_thickness()));
+        const DeepChanges::Fallen fallen = world_->changes().fall_meanwhile(dt, eye_.camera.eye);
         if (fallen.changed) roof_.forget();
         if ((fallen.stopped == 0 && !fallen.put) || eye_.from_above()) return;
         // It may have walked into a cell that waited to be put, too.

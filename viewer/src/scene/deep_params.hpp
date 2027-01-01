@@ -68,7 +68,8 @@ struct DeepParams {
     double height_m = 1.7;  ///< of the eye over the ground at the start
     /// Where the valleys and the rivers, once made, are kept for the next
     /// time: empty for the user's cache folder ($XDG_CACHE_HOME/sphorex or
-    /// ~/.cache/sphorex), "off" for nowhere.
+    /// ~/.cache/sphorex), "off" for nowhere. Of more than 2 GB there, those
+    /// unused for the longest are removed.
     std::string cache;
     std::string edits;  ///< where its edits are kept (empty: not kept)
     /// Frames drawn a second at most, so that the GPU is not kept working

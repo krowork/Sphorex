@@ -18,7 +18,7 @@ The planet's models are built at the start, and its valleys carved and its river
 | `--time t` | the date and time to start at (see [Weather](#weather)) |
 | `--deep-pixels px` | how large the cells look at most: 6 by default; 3 for twice the triangles, 12 for half |
 | `--deep-rivers m³/s` | lay the rivers of this discharge or more: 10 by default, `off` for none |
-| `--deep-cache dir` | where the valleys carved and the rivers laid are kept: `$XDG_CACHE_HOME/sphorex` or `~/.cache/sphorex` by default, `off` for nowhere |
+| `--deep-cache dir` | where the valleys carved and the rivers laid are kept: `$XDG_CACHE_HOME/sphorex` or `~/.cache/sphorex` by default, `off` for nowhere. Once they take more than 2 GB, those unused for the longest are removed as others are kept |
 | `--deep-edits dir` | keep the edits in a folder, to find them there the next time (without it, they are lost on leaving) |
 | `--no-clouds`, `--no-rain` | no clouds; clouds without rain or snow |
 | `--hud` | lines of text at the bottom left: the frames a second and other numbers, the date, the climate and the cell under the feet, the weather |

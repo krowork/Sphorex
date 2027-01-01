@@ -179,8 +179,8 @@ include/sphorex/
     piece_catalogue.hpp  which pieces there are and where each grows: PieceCatalogue
     piece_modelling.hpp  the solids and stems they are modelled with
 src/sphorex/        implementations, in the same folders; the detail.hpp files hold the helpers of their sources,
-                    and parallel.hpp, simd.hpp and whole_files.hpp, not public, the loops on threads, the loops of
-                    several cells at once and the files read and written whole
+                    and parallel.hpp, simd.hpp, whole_files.hpp and disk_cache.hpp, not public, the loops on threads,
+                    the loops of several cells at once, the files read and written whole and those of the cache
   procgen/          the pieces: piece_kinds.hpp and ground_pieces.cpp have the table of the library's kinds,
                     tree_designs.cpp and low_designs.cpp a design for each, tree_ages.cpp the trees at other ages and
                     without leaves, piece_cells.cpp makes their cells, and piece_models.cpp keeps those a GroundCover copies

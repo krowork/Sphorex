@@ -126,7 +126,8 @@ struct DeepPlanetParts {
 
 /// Builds a deep planet. The valleys and the rivers, once made, are kept in
 /// the `cache` folder, if there is one, for the next time (see
-/// carve_valleys() and deep_waters()). Of `previous` (left untouched; null: nothing) it
+/// carve_valleys() and deep_waters()); once the files there take more than 2 GB,
+/// those unused for the longest are removed. Of `previous` (left untouched; null: nothing) it
 /// takes the models it can, and its climate if they are the same. Throws
 /// std::invalid_argument for parameters out of range. Reports how far it has
 /// gone into `progress`, and throws Cancelled if it is cancelled. The ground is

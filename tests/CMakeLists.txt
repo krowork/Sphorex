@@ -18,6 +18,7 @@ add_executable(sphorex_tests
     test_deep_waters.cpp
     test_deep_view.cpp
     test_clouds.cpp
+    test_disk_cache.cpp
     test_glaciation.cpp
     test_grid.cpp
     test_ground_cover.cpp

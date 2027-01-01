@@ -22,6 +22,7 @@ using namespace sphorex::viewer;
 namespace {
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
 
 /// A pillar on the ground beside a place, one cell wide.
@@ -57,12 +58,12 @@ TEST_CASE(falling_cells_fall_in_the_world_and_are_kept) {
     DeepWorld::Fallen first;  // looked for so long a frame at most
     for (int i = 0; i < 1000 && !first.changed; ++i) first = p.world.fall(0.02);
     CHECK(first.changed && first.stopped == 0);
-    CHECK(p.at(p.up(5)) == kAir && p.world.falling().looks().size() == 1);
+    CHECK(p.at(p.up(5)) == kAir && p.world.falling().size() == 1);
     double down = 0.0;
     std::size_t stopped = 0;
     for (int i = 0; i < 100 && stopped == 0; ++i) {
         stopped = p.world.fall(0.02).stopped;
-        const std::vector<FallingCells::Look> looks = p.world.falling().looks();
+        const std::vector<FallingCells::Look> looks = p.world.falling();
         CHECK(looks.size() == 1);
         if (looks.empty()) return;
         const FallingCells::Look& look = looks.front();
@@ -79,9 +80,9 @@ TEST_CASE(falling_cells_fall_in_the_world_and_are_kept) {
     CHECK(p.at(p.up(0)) == kRock && p.at(p.up(3)) == kRock && p.at(p.up(4)) == kAir);
     // Drawn some more, whole where it stopped, and then no more.
     for (int i = 0; i < 12; ++i) p.world.fall(0.02);
-    CHECK(p.world.falling().looks().size() == 1);
-    CHECK_NEAR(p.world.falling().looks().front().share, 1.0, 0.0);
-    CHECK_NEAR(p.world.falling().looks().front().next, down, 1e-9);
+    CHECK(p.world.falling().size() == 1);
+    CHECK_NEAR(p.world.falling().front().share, 1.0, 0.0);
+    CHECK_NEAR(p.world.falling().front().next, down, 1e-9);
     for (int i = 0; i < 30; ++i) p.world.fall(0.02);
     CHECK(p.world.falling().empty() && p.world.settled());
 }
@@ -132,7 +133,7 @@ TEST_CASE(falling_cells_come_down_after_a_blast) {
         p.world.fall(1.0 / 60.0);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));  // their meshes are made on other threads
         std::size_t now = 0;
-        for (const FallingCells::Look& look : p.world.falling().looks()) {
+        for (const FallingCells::Look& look : p.world.falling()) {
             if (!look.flown || look.stopped) continue;
             ++now;
             if (followed == 0) followed = look.number;
@@ -165,7 +166,7 @@ TEST_CASE(explosions_on_another_thread_are_as_those_waited_for) {
     CHECK(meanwhile.world.exploding() && !meanwhile.world.settled() && !meanwhile.world.only_falls());
     // The world is looked at meanwhile; and an edit waits for all of them.
     for (const Vec3& place : places) (void)meanwhile.world.cast_to_dig(place, -place.normalized(), 10.0);
-    CHECK(!meanwhile.world.still() && !meanwhile.world.flow(0.1));
+    CHECK(!meanwhile.world.still());
     CHECK(!meanwhile.world.put(meanwhile.up(200), kAir));
     CHECK(!meanwhile.world.exploding());
     CHECK(meanwhile.world.edits().edit_count() == waited.world.edits().edit_count());
@@ -348,4 +349,143 @@ TEST_CASE(deep_walker_rises_out_of_what_falls_on_it) {
     CHECK(!world.solid(camera.eye));
     const double risen = (camera.eye - before).length();
     CHECK(risen > 3.0 && risen < 7.0);
+}
+
+TEST_CASE(what_falls_on_another_thread_ends_as_what_is_waited_for) {
+    // Too low to turn over: where that ends is by how long the steps are.
+    Pillar waited(6), meanwhile(6);
+    for (Pillar* p : {&waited, &meanwhile}) {
+        p->world.settle();
+        p->dig(p->up(0));
+        p->dig(p->up(1));
+    }
+    std::size_t stopped = 0;
+    for (int i = 0; i < 5'000 && !waited.world.settled(); ++i) stopped += waited.world.fall(1.0 / 60.0).stopped;
+    CHECK(waited.world.settled() && stopped > 0);
+    std::size_t its = 0, seen = 0;
+    bool changed = false;
+    double down = 0.0;
+    for (int i = 0; i < 5'000 && (!meanwhile.world.settled() || !meanwhile.world.falling().empty()); ++i) {
+        const DeepWorld::Fallen fallen = meanwhile.world.fall_meanwhile(1.0 / 60.0);
+        its += fallen.stopped;
+        changed = changed || fallen.changed;
+        // The world is looked at, as the frames do.
+        (void)meanwhile.world.cast_to_dig(meanwhile.camera.eye, meanwhile.camera.local().ahead, 8.0);
+        for (const FallingCells::Look& look : meanwhile.world.falling()) {
+            ++seen;
+            CHECK(look.down >= down);
+            down = look.down;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(changed && its == stopped && seen > 10 && down > 0.0);
+    CHECK(meanwhile.world.settled() && meanwhile.world.still() && meanwhile.world.falling().empty());
+    for (std::uint32_t n = 0; n < 6; ++n) CHECK(meanwhile.at(meanwhile.up(n)) == waited.at(waited.up(n)));
+    CHECK(meanwhile.world.edits().edit_count() == waited.world.edits().edit_count());
+    // Nothing more is told, nor begun.
+    const DeepWorld::Fallen after = meanwhile.world.fall_meanwhile(1.0 / 60.0);
+    CHECK(!after.changed && after.stopped == 0 && meanwhile.world.settled());
+}
+
+TEST_CASE(the_world_is_edited_while_it_falls_on_another_thread) {
+    Pillar p(12);
+    p.world.settle();
+    p.dig(p.up(0));
+    // A blast, edits and water in the midst of it, and the end of it all at once.
+    for (int i = 0; i < 300; ++i) {
+        p.world.fall_meanwhile(1.0 / 60.0, p.camera.eye);
+        if (i == 5) p.world.explode_meanwhile(p.camera.eye - p.camera.local().up * 1.5, 60.0);
+        if (i == 40) p.world.put(p.up(20), kWater);
+        if (i % 50 == 20) {
+            const auto hit = p.world.cast_to_dig(p.camera.eye, -p.camera.local().up, 10.0);
+            if (hit) {
+                p.dig(hit->cell);
+                CHECK(p.at(hit->cell) == kAir);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(!p.world.exploding());
+    p.world.settle();
+    CHECK(p.world.settled() && p.world.falling().empty());
+    // Closed while it goes on.
+    p.world.put(p.up(25), kRock);
+    p.world.fall_meanwhile(1.0 / 60.0);
+}
+
+TEST_CASE(falling_cells_are_seen_evenly_however_long_the_steps) {
+    const auto at = [](double down) {
+        FallingCells::Look look;
+        look.number = 7;
+        look.down = down;
+        return std::vector{look};
+    };
+    FallingSeen seen;
+    CHECK(seen.looks().empty());
+    constexpr double kFrame = 1.0 / 60.0;
+    // At 6 m/s, in steps of one frame and, each ten, one of three.
+    seen.add(at(0.0), 0.0);
+    double pending = 0.0, worked = 0.0, down = 0.0;
+    int left = 0;
+    for (int i = 0; i < 300; ++i) {
+        pending += kFrame;
+        double step = 0.0;
+        if (left == 0) {
+            step = pending;
+            pending = 0.0;
+            worked += step;
+            seen.add(at(6.0 * worked), step);
+            left = i % 10 == 0 ? 3 : 1;
+        }
+        --left;
+        seen.advance(kFrame, pending);
+        const double now = seen.looks().front().down;
+        if (i > 30) {
+            CHECK(now - down > 0.5 * 6.0 * kFrame && now - down < 1.5 * 6.0 * kFrame);
+            CHECK(now <= 6.0 * worked && now > 6.0 * (i * kFrame - 3.0 * FallingSeen::kBehindS));
+        }
+        down = now;
+    }
+    // Another let loose since is there at once; one that broke off it, not before its time.
+    std::vector<FallingCells::Look> more = at(6.0 * worked);
+    more.resize(3);
+    more[1].number = 8;
+    more[2].number = 9;
+    more[2].turn.emplace().angle = 1.0;
+    seen.add(more, 0.2);
+    CHECK(seen.looks().size() == 2 && seen.looks().back().number == 8);
+    // With nothing going on, it is seen to its end.
+    seen.add({}, kFrame);
+    for (int i = 0; i < 60; ++i) seen.advance(kFrame, std::nullopt);
+    CHECK(seen.looks().empty());
+}
+
+TEST_CASE(falling_cells_are_seen_turned_and_flown_between_steps) {
+    FallingCells::Look from, to;
+    from.number = to.number = 1;
+    from.down = to.down = 2.0;
+    to.turn = terrain::Turn{.pivot = {1.0, 0.0, 0.0}, .axis = {0.0, 0.0, 1.0}, .angle = 0.4};
+    FallingSeen seen;
+    seen.show({from});
+    seen.add({to}, 0.1);
+    to.turn->angle = 1.0;
+    seen.add({to}, 0.1);
+    double angle = 0.0;
+    for (int i = 0; i < 40; ++i) {
+        seen.advance(0.01, 0.05);
+        const FallingCells::Look look = seen.looks().front();
+        const double now = look.turn ? look.turn->angle : 0.0;
+        CHECK(now >= angle && now - angle < 0.1 && look.down == 2.0);
+        angle = now;
+    }
+    CHECK_NEAR(angle, 1.0, 1e-12);
+    from.turn = to.turn;
+    from.flown = Vec3{};
+    to = from;
+    to.flown = Vec3{4.0, 0.0, 0.0};
+    seen.show({from});
+    seen.add({to}, 0.1);
+    seen.advance(0.05, 0.05);
+    const Vec3 flown = *seen.looks().front().flown;
+    CHECK(flown.x > 0.5 && flown.x < 3.5);
 }

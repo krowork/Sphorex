@@ -592,7 +592,7 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
 }
 
 void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& camera) {
-    const std::vector<FallingCells::Look> looks = world.falling().looks();
+    const std::vector<FallingCells::Look> looks = world.falling();
     std::erase_if(falling_meshes_, [&](const auto& sent) {
         return std::ranges::none_of(looks, [&](const FallingCells::Look& look) {
             return std::ranges::any_of(std::array{&look.meshes, &look.from_meshes, &look.next_meshes},

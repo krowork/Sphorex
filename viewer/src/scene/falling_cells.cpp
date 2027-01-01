@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <map>
 #include <utility>
 
@@ -243,6 +244,83 @@ std::vector<FallingCells::Look> FallingCells::looks() const {
     std::vector<Look> out;
     out.reserve(looks_.size());
     for (const Drawn& drawn : looks_) out.push_back(drawn.look);
+    return out;
+}
+
+namespace {
+
+/// It goes by this much faster or slower at most, to be as far behind as it should.
+constexpr double kMostHaste = 0.5;
+/// And makes up for what it is off in about so long (s).
+constexpr double kHasteS = 0.2;
+
+const FallingCells::Look* look_of(const std::vector<FallingCells::Look>& looks, std::uint64_t number) {
+    const auto found = std::ranges::find(looks, number, &FallingCells::Look::number);
+    return found != looks.end() ? &*found : nullptr;
+}
+
+/// Where it stood when it was let loose?
+bool has_not_moved(const FallingCells::Look& look) { return look.down == 0.0 && !look.turn && !look.flown; }
+
+/// A piece some of the way from a look to a later one.
+FallingCells::Look between(const FallingCells::Look& from, const FallingCells::Look& to, double share) {
+    const auto mix = [share](double a, double b) { return a + (b - a) * share; };
+    FallingCells::Look out = from;
+    out.down = mix(from.down, to.down);
+    out.whole = mix(from.whole, to.whole);
+    if (from.next_meshes == to.next_meshes && from.next == to.next) out.share = mix(from.share, to.share);
+    if (to.turn) {
+        // Turning since, or about another edge: from there on.
+        const bool same = from.turn && from.turn->pivot == to.turn->pivot && from.turn->axis == to.turn->axis;
+        if (same || !from.turn) {
+            out.turn = to.turn;
+            out.turn->angle = mix(same ? from.turn->angle : 0.0, to.turn->angle);
+        }
+    }
+    if (from.flown && to.flown) out.flown = *from.flown + (*to.flown - *from.flown) * share;
+    return out;
+}
+
+}  // namespace
+
+void FallingSeen::add(std::vector<FallingCells::Look> looks, double seconds) {
+    if (states_.empty()) {
+        show(std::move(looks));
+        return;
+    }
+    states_.push_back({states_.back().at + seconds, std::move(looks)});
+}
+
+void FallingSeen::show(std::vector<FallingCells::Look> looks) {
+    states_.clear();
+    states_.push_back({0.0, std::move(looks)});
+    now_ = 0.0;
+}
+
+void FallingSeen::advance(double seconds, std::optional<double> coming) {
+    if (states_.empty()) return;
+    const double last = states_.back().at;
+    const double due = (coming ? last + *coming - kBehindS : last) - now_ - seconds;
+    now_ = std::min(last, now_ + seconds * (1.0 + std::clamp(due / kHasteS, -kMostHaste, kMostHaste)));
+    while (states_.size() > 1 && states_[1].at <= now_) states_.pop_front();
+}
+
+std::vector<FallingCells::Look> FallingSeen::looks() const {
+    if (states_.empty()) return {};
+    const State& from = states_.front();
+    std::vector<FallingCells::Look> out = from.looks;
+    if (states_.size() == 1) return out;
+    const State& to = states_[1];
+    const double share = to.at > from.at ? std::clamp((now_ - from.at) / (to.at - from.at), 0.0, 1.0) : 1.0;
+    for (FallingCells::Look& look : out) {
+        if (const FallingCells::Look* later = look_of(to.looks, look.number)) look = between(look, *later, share);
+    }
+    // Let loose since: its cells may be gone from the world by now.
+    for (auto state = std::next(states_.begin()); state != states_.end(); ++state) {
+        for (const FallingCells::Look& look : state->looks) {
+            if (has_not_moved(look) && look_of(out, look.number) == nullptr) out.push_back(look);
+        }
+    }
     return out;
 }
 

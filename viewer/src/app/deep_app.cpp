@@ -591,14 +591,13 @@ private:
                 roof_.forget();
             }
         }
-        if (world_->flow(dt)) roof_.forget();
         fall(dt);
     }
 
-    /// What nothing holds up falls, wherever it is seen from.
+    /// What nothing holds up falls, wherever it is seen from, and the water let loose runs.
     void fall(double dt) {
         world_->show_falling_on_grid(view().fades_in(world_->ball().shell_thickness()));
-        const DeepWorld::Fallen fallen = world_->fall(dt, eye_.camera.eye);
+        const DeepWorld::Fallen fallen = world_->fall_meanwhile(dt, eye_.camera.eye);
         if (fallen.changed) roof_.forget();
         if (fallen.stopped == 0 || eye_.from_above()) return;
         walker_.rise_out(*world_, eye_.camera);

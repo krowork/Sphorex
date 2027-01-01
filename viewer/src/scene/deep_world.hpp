@@ -200,13 +200,12 @@ public:
     std::size_t explode(const Vec3& place, double tnt_kg);
     /// explode() on another thread, for the frames to go on meanwhile: in fine
     /// cells it takes some tenths of a second. One after another, in order;
-    /// fall() has each begin, and tells when its crater is in the world
-    /// (Fallen::changed). Until then what falls and the water that runs stay
-    /// where they are, and what edits the world (put(), fill(), explode(),
-    /// settle(), save()) waits for all those asked for.
+    /// fall_meanwhile() has each begin, and tells when its crater is in the
+    /// world (Fallen::changed). Until then what falls and the water that runs
+    /// stay where they are, and all that edits the world waits for those asked for.
     void explode_meanwhile(const Vec3& place, double tnt_kg);
     /// Whether any of those is not in the world yet.
-    [[nodiscard]] bool exploding() const noexcept { return blast_.valid() || !blasts_.empty(); }
+    [[nodiscard]] bool exploding() const noexcept { return blasting_ || !blasts_.empty(); }
     /// The cell that a new one goes in against what a ray hit: the one the
     /// ray came through. None if that holds neither air nor water.
     [[nodiscard]] std::optional<DeepCellId> room_at(const Hit& hit) const;
@@ -217,7 +216,7 @@ public:
     /// changed any cell.
     bool flow(double seconds);
     /// Whether no water is on its way.
-    [[nodiscard]] bool still() const noexcept { return !exploding() && flow_->still(); }
+    [[nodiscard]] bool still() const noexcept { return !working() && flow_->still(); }
     /// What fall() did.
     struct Fallen {
         bool changed = false;     ///< any cell, all of them in the world by now
@@ -230,17 +229,24 @@ public:
     /// it is of so many that it would be for seconds.
     /// Trees fall away from `watcher`, who is looking, if they may.
     Fallen fall(double seconds, const std::optional<Vec3>& watcher = std::nullopt);
+    /// fall(), and flow() with it, on another thread, a step at a time, for no
+    /// frame to wait for it: asked for every frame, it begins the next step
+    /// once one is over, of all the seconds since. Tells what those that are over
+    /// did, and has falling() go on. What edits the world, and fall() and flow(),
+    /// waits for the step that goes on.
+    Fallen fall_meanwhile(double seconds, const std::optional<Vec3>& watcher = std::nullopt);
     /// Has it all fall at once.
     void settle();
     /// What falls, as it is drawn.
-    [[nodiscard]] const FallingCells& falling() const noexcept { return falling_; }
+    [[nodiscard]] std::vector<FallingCells::Look> falling() const { return falling_seen_.looks(); }
     /// How what falls is drawn (FallingCells::show_on_grid()).
-    void show_falling_on_grid(bool on) noexcept { falling_.show_on_grid(on); }
-    /// Whether nothing falls, nor may be about to.
-    [[nodiscard]] bool settled() const noexcept { return !exploding() && fall_->still() && writing_.empty() && opened_.empty(); }
+    void show_falling_on_grid(bool on) noexcept { on_grid_ = on; }
+    /// Whether nothing falls, nor may be about to, nor is being looked for
+    /// (fall_meanwhile()).
+    [[nodiscard]] bool settled() const noexcept { return !working() && rests(); }
     /// Whether fall() has nothing left to look for or to write: if anything,
     /// only to have what falls go on.
-    [[nodiscard]] bool only_falls() const noexcept { return !exploding() && fall_->searched() && writing_.empty() && opened_.empty(); }
+    [[nodiscard]] bool only_falls() const noexcept { return !working() && fall_->searched() && writing_.empty() && opened_.empty(); }
     /// Writes the edits, if they are kept, with what falls where it stops: a
     /// large tree in fine cells takes many seconds to.
     void save();
@@ -329,21 +335,38 @@ private:
     /// Looks for what is loose for so long (s).
     void search_for(double seconds);
     std::size_t stopped_ = 0;       ///< Fallen::stopped, once they are written
-    /// fall(), with no explosion going on.
+    /// fall() and flow() themselves: on either thread.
     Fallen go_on_falling(double seconds, const std::optional<Vec3>& watcher);
+    bool go_on_flowing(double seconds);
+    /// settled(), for who goes on with it.
+    [[nodiscard]] bool rests() const noexcept { return fall_->still() && writing_.empty() && opened_.empty(); }
     /// An explosion, whole: on either thread.
     std::size_t blow_up(const Vec3& place, double tnt_kg);
-    /// Takes the explosion that is done and begins the next. True if one goes on.
-    bool go_on_exploding();
-    /// Waits for all those asked for.
-    void finish_explosions();
+    /// What was done on the other thread.
+    struct Done {
+        Fallen fallen;
+        double seconds = 0.0;  ///< of falling
+        std::optional<std::vector<FallingCells::Look>> looks;  ///< but after an explosion
+    };
+    /// Takes what is done there and begins the next explosion, if any waits.
+    /// True if anything goes on.
+    bool go_on_working();
+    [[nodiscard]] bool working() const noexcept { return work_.valid() || !blasts_.empty(); }
+    /// Waits for it all, and for the explosions asked for.
+    void finish_work();
     struct Charge {
         Vec3 place;
         double kg = 0.0;
     };
     std::deque<Charge> blasts_;  ///< not begun
-    bool blown_ = false;         ///< one changed cells, which fall() has not told yet
+    bool blasting_ = false;      ///< work_ is one
+    Fallen untold_;              ///< of what work_ did, until fall_meanwhile() or fall() tells
+    double due_s_ = 0.0;         ///< that fall_meanwhile() has not begun to work out
+    double working_s_ = 0.0;     ///< and that work_ is of
+    bool calm_ = false;          ///< a step was made since all was settled
+    bool on_grid_ = true;        ///< show_falling_on_grid(), from the next step on
     FallingCells falling_;
+    FallingSeen falling_seen_;
     std::unique_ptr<ChunkSelection> selection_;
     std::unique_ptr<ChunkSelection> backdrop_selection_;
     std::unique_ptr<ChunkSelection> casters_selection_;
@@ -373,10 +396,10 @@ private:
     /// With pick_in_background (null without). Last: stopped before what
     /// its picks are made from goes.
     std::unique_ptr<LatestOnly<Ask, Picks>> picker_;
-    /// The explosion that goes on, and how many cells it took. While it does,
-    /// fall_, flow_ and what is to be written are its own: no other thread
-    /// looks at them. Last too: waited for before they go.
-    std::future<std::size_t> blast_;
+    /// An explosion or a step of what falls, going on. While it does, fall_,
+    /// flow_, falling_ and what is to be written are its own: no other thread
+    /// changes them. Last too: waited for before they go.
+    std::future<Done> work_;
 };
 
 /// The side planes of a camera's view, a little wider than the window, for

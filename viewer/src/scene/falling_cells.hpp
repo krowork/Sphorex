@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <future>
 #include <memory>
 #include <optional>
@@ -121,6 +122,33 @@ private:
 
     std::vector<Drawn> looks_;
     bool on_grid_ = true;
+};
+
+/// What falls as it is seen, when it is worked out on another thread, whose
+/// steps may take longer than a frame: a little behind it, between two of its
+/// steps, so that it moves as evenly as the frames go by.
+class FallingSeen {
+public:
+    /// So far behind (s): a step of up to so long is not seen to be waited for.
+    static constexpr double kBehindS = 0.05;
+
+    /// As it is so many seconds after the last ones added.
+    void add(std::vector<FallingCells::Look> looks, double seconds);
+    /// As it is, at once.
+    void show(std::vector<FallingCells::Look> looks);
+    /// A frame more (s), with so many seconds (`coming`) being worked out, or
+    /// waiting to be, after the last ones added; none if nothing goes on, and then it is
+    /// seen to its end.
+    void advance(double seconds, std::optional<double> coming);
+    [[nodiscard]] std::vector<FallingCells::Look> looks() const;
+
+private:
+    struct State {
+        double at = 0.0;  ///< s
+        std::vector<FallingCells::Look> looks;
+    };
+    std::deque<State> states_;  ///< the first is the last one at or before now_
+    double now_ = 0.0;
 };
 
 }  // namespace sphorex::viewer

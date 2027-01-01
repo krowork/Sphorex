@@ -234,8 +234,9 @@ public:
     /// Has what the edits left with nothing to hold it up (terrain::CellFall)
     /// fall for some seconds more, and looks for more of it, a part at a time.
     /// The cells it leaves and those it stops in are written over some frames,
-    /// for them to stay short: what falls waits for them where it is, unless
-    /// it is of so many that it would be for seconds.
+    /// for them to stay short: the rest goes on falling meanwhile, and what was
+    /// let loose just now waits for its own where it is, unless it is of so many
+    /// that it would be for seconds.
     /// Trees fall away from `watcher`, who is looking, if they may.
     Fallen fall(double seconds, const std::optional<Vec3>& watcher = std::nullopt);
     /// fall(), and flow() with it, on another thread, a step at a time, for no
@@ -326,8 +327,18 @@ private:
     std::size_t written_ = 0;
     static constexpr std::size_t kWriteCells = 48;
     std::size_t write_cells_ = kWriteCells;  ///< written at a time now
-    /// What was let loose is of very many cells, and falls while they are written.
-    bool goes_on_ = false;
+    /// A piece let loose, and how many of writing_ are to be written for its
+    /// cells to be gone from where it was. One of very many falls meanwhile, from
+    /// the top down.
+    struct Leaving {
+        std::uint64_t number = 0;
+        std::size_t until = 0;
+    };
+    std::vector<Leaving> leaving_;
+    std::uint64_t last_piece_ = 0;  ///< the last number known of fall_'s
+    /// Those that the search let loose since know_pieces(), to leaving_.
+    void find_let_loose();
+    void know_pieces();
     /// What fall_ reads of the chunks that the store does not hold: the terrain
     /// alone, which the edits are looked for over.
     struct ReadChunk {

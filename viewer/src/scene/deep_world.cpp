@@ -780,7 +780,7 @@ void DeepWorld::write_fallen(std::optional<double> seconds) {
     if (written_ < writing_.size()) return;
     writing_.clear();
     written_ = 0;
-    goes_on_ = false;
+    leaving_.clear();
     write_cells_ = kWriteCells;
     opened_.insert(opened_.end(), left_.begin(), left_.end());
     left_.clear();
@@ -843,55 +843,45 @@ DeepWorld::Fallen DeepWorld::fall_meanwhile(double seconds, const std::optional<
     return std::exchange(untold_, {});
 }
 
+void DeepWorld::find_let_loose() {
+    for (const terrain::FallingPiece& piece : fall_->falling()) {
+        if (piece.number <= last_piece_) continue;
+        if (!piece.flight && piece.parts.size() <= kManyWritten) leaving_.push_back({piece.number, writing_.size()});
+    }
+    know_pieces();
+}
+
+void DeepWorld::know_pieces() {
+    for (const terrain::FallingPiece& piece : fall_->falling()) last_piece_ = std::max(last_piece_, piece.number);
+}
+
 DeepWorld::Fallen DeepWorld::go_on_falling(double seconds, const std::optional<Vec3>& watcher) {
     if (watcher) fall_->keep_from(watcher);
     open_left();
-    if (!writing_.empty()) {
-        write_fallen(writing_.size() > kManyWritten ? kMoreWriteS : kWriteS);
-        if (goes_on_ && !falling_.making() && seconds > 0.0) {
-            // What it hits as it comes down is told by the search.
-            search_for(kSearchS);
-            const std::vector<terrain::FallingPiece> stopped = fall_->step(seconds, false);
-            for (const terrain::FallingPiece& piece : stopped) stopped_ += piece.parts.size();
-            falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds);
-            // What came to lie is to be in the world before any more is.
-            if (!stopped.empty()) goes_on_ = false;
-            return {};
-        }
-        if (goes_on_) {
-            fall_->fly(seconds);
-            falling_.advance(terrain_->ball(), fall_->falling(), {}, 0.0);
-            return {};
-        }
-        // What flies waits for none of it.
-        fall_->fly(seconds);
-        falling_.fly(terrain_->ball(), fall_->falling(), seconds);
-        falling_.fade_stopped(terrain_->ball(), seconds);
-        if (!writing_.empty()) return {};
-        return {.changed = true, .stopped = std::exchange(stopped_, 0)};
+    const bool wrote = !writing_.empty();
+    if (wrote) write_fallen(writing_.size() > kManyWritten ? kMoreWriteS : kWriteS);
+    Fallen told;
+    if (writing_.empty()) {
+        // Or those written at once meanwhile, for an edit (write_fallen()).
+        told.changed = wrote || stopped_ > 0;
+        told.stopped = std::exchange(stopped_, 0);
+        if (rests() || read_chunks_.size() > kMostReadChunks) read_chunks_.clear();
     }
-    // Those written at once meanwhile, for an edit (write_fallen()).
-    const Fallen written{.changed = stopped_ > 0, .stopped = std::exchange(stopped_, 0)};
-    if (rests() || read_chunks_.size() > kMostReadChunks) read_chunks_.clear();
     searching_s_ = fall_->searched() ? 0.0 : searching_s_ + seconds;
-    const double most = searching_s_ > kLongSearchS ? kMoreSearchS : kSearchS;
-    search_for(most);
-    goes_on_ = writing_.size() > kManyWritten;
-    // Let loose just now, it is drawn where it was until its cells are written;
-    // one of very many only until its meshes are made (goes_on_).
-    if (!writing_.empty() || falling_.making()) {
-        fall_->fly(seconds);
-        seconds = 0.0;
-    }
+    search_for(searching_s_ > kLongSearchS ? kMoreSearchS : kSearchS);
+    find_let_loose();
+    // The cells given to be written are as if they were already for what falls.
+    // Only what was let loose just now waits, for its own to be gone from where it
+    // was, or to be seen twice; or, of very many, for its meshes to be made.
+    std::erase_if(leaving_, [&](const Leaving& its) { return its.until <= written_; });
+    std::vector<std::uint64_t> waiting = falling_.making();
+    for (const Leaving& its : leaving_) waiting.push_back(its.number);
     const std::vector<terrain::FallingPiece> stopped =
-        seconds > 0.0 ? fall_->step(seconds) : std::vector<terrain::FallingPiece>{};
+        seconds > 0.0 ? fall_->step(seconds, writing_.empty(), waiting) : std::vector<terrain::FallingPiece>{};
+    know_pieces();
     for (const terrain::FallingPiece& piece : stopped) stopped_ += piece.parts.size();
-    falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds);
-    // A large one comes to lie over many steps, which wait for none to be written.
-    goes_on_ = goes_on_ || (!writing_.empty() && stopped.empty() && std::ranges::any_of(fall_->falling(), [](const terrain::FallingPiece& p) {
-        return p.motion == terrain::FallingPiece::Motion::Lies && p.parts.size() > kManyWritten;
-    }));
-    return written;
+    falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds, writing_.empty(), waiting);
+    return told;
 }
 
 void DeepWorld::settle() {

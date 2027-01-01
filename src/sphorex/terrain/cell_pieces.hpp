@@ -8,6 +8,7 @@
 #include "cell_bear.hpp"
 #include "cell_body.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -89,6 +90,13 @@ public:
         Turn way;
         std::vector<DeepCellId> soles;
         Search search;  ///< of those
+        /// Was it looked at for this? What shares a corner with one that was, may
+        /// have been too.
+        [[nodiscard]] bool looked_at(const DeepCellId& cell) const {
+            if (!down) return index.contains(cell) || search.looked_at(cell);
+            return std::ranges::find(cells, cell) != cells.end() ||
+                   (piece && std::ranges::binary_search(piece->parts, cell, {}, &FallingPiece::Part::cell));
+        }
     };
 
     [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept { return falling_; }
@@ -98,7 +106,7 @@ public:
     /// Do as many fall as may, with so many more, not counting those that fly?
     [[nodiscard]] bool crowded(std::size_t more = 0) const noexcept;
     /// CellFall::step(), and fly().
-    std::vector<FallingPiece> step(double seconds);
+    std::vector<FallingPiece> step(double seconds, std::span<const std::uint64_t> waiting = {});
     void fly(double seconds);
     /// Lets cells fall, if they have room to. True if so.
     bool let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCellId>& left);
@@ -127,6 +135,10 @@ public:
     bool look_blows(std::vector<DeepCellId>& left);
     [[nodiscard]] bool blows_known() const noexcept;
     void forget_blows() { blows_.clear(); }
+    /// Those that these, written just now, may have to do with: what they looked
+    /// at is not as it was, or something beside it is gone. What comes to lie is
+    /// written over many steps, and none would ever be known meanwhile.
+    void forget_blows(std::span<const CellEdit> edits);
     /// Goes on until it is known what would break off, and what that takes.
     void follow(Blow& blow) const;
     /// A blow on these from over or under them, on a roof or a floor: what is

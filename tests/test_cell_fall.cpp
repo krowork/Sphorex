@@ -439,6 +439,26 @@ TEST_CASE(cell_fall_goes_on_before_its_cells_are_written) {
     CHECK(tree.fall.still() && tree.highest_m() < 3.0);
 }
 
+TEST_CASE(cell_fall_keeps_waiting_only_those_told_to) {
+    Ground g;
+    const DeepCellId foot = g.up(0), far = g.beside(g.beside(g.beside(foot, 0), 0), 0);
+    for (const DeepCellId& under : {foot, far}) {
+        for (std::uint32_t n = 1; n <= 4; ++n) g.put(Ground::over(under, n), kRock);
+        g.dig(Ground::over(under, 1));
+    }
+    (void)g.fall.search(100'000);
+    CHECK(g.fall.falling().size() == 2);
+    if (g.fall.falling().size() != 2) return;
+    const std::uint64_t waits = g.fall.falling().front().number;
+    std::size_t stopped = 0;
+    for (int i = 0; i < 100; ++i) stopped += g.fall.step(0.02, true, std::array{waits}).size();
+    CHECK(stopped == 1 && g.fall.falling().size() == 1);
+    CHECK(g.fall.falling().front().number == waits && g.fall.falling().front().fallen == 0.0);
+    g.fall.settle();
+    CHECK(g.fall.still());
+    for (const DeepCellId& under : {foot, far}) CHECK(g.at(Ground::over(under, 3)) == kRock && g.at(Ground::over(under, 4)) == kAir);
+}
+
 TEST_CASE(cell_fall_fells_a_trunk_parted_by_leaves) {
     // As a cypress: leaves between the foot of its trunk and the rest.
     Ground g;

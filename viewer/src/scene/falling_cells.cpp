@@ -164,22 +164,9 @@ void FallingCells::turn(Drawn& drawn, const DeepBall& ball, const terrain::Falli
     fade(drawn, ball.shell_thickness(), seconds);
 }
 
-void FallingCells::fade_stopped(const DeepBall& ball, double seconds) {
-    for (Drawn& drawn : looks_) {
-        if (drawn.look.stopped) fade(drawn, ball.shell_thickness(), seconds);
-    }
-}
-
-void FallingCells::fly(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling, double seconds) {
-    for (const terrain::FallingPiece& piece : falling) {
-        if (!piece.flight) continue;
-        const auto found = std::ranges::find(looks_, piece.number, [](const Drawn& d) { return d.look.number; });
-        if (found != looks_.end()) move(*found, ball, piece, seconds);  // else it will be where it is by then
-    }
-}
-
 void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling,
-                           const std::vector<terrain::FallingPiece>& stopped, double seconds) {
+                           const std::vector<terrain::FallingPiece>& stopped, double seconds, bool written,
+                           std::span<const std::uint64_t> waiting) {
     const double cell_m = ball.shell_thickness();
     for (Drawn& drawn : looks_) {
         if (drawn.look.carried && drawn.made.valid() &&
@@ -189,7 +176,7 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
     }
     for (Drawn& drawn : looks_) {
         if (!drawn.look.stopped) continue;
-        drawn.linger -= seconds;
+        if (written) drawn.linger -= seconds;
         if (drawn.look.turn) drawn.look.whole = std::clamp(drawn.linger / kLingerS, 0.0, 1.0);
         fade(drawn, cell_m, seconds);
     }
@@ -226,7 +213,10 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
         drawn.look.stopped = true;
         drawn.linger = drawn.look.turn ? kBrokenS : 0.0;
     }
-    for (const terrain::FallingPiece& piece : falling) move(show(piece), ball, piece, seconds);
+    for (const terrain::FallingPiece& piece : falling) {
+        const bool waits = std::ranges::find(waiting, piece.number) != waiting.end();
+        move(show(piece), ball, piece, waits ? 0.0 : seconds);
+    }
     for (const terrain::FallingPiece& piece : stopped) {
         Drawn& drawn = show(piece);
         drawn.t = std::max(drawn.t, drawn.next < piece.room ? drawn.lasts : 0.0);
@@ -236,8 +226,12 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
     }
 }
 
-bool FallingCells::making() const {
-    return std::ranges::any_of(looks_, [](const Drawn& d) { return d.look.carried && !d.look.stopped && d.made.valid(); });
+std::vector<std::uint64_t> FallingCells::making() const {
+    std::vector<std::uint64_t> out;
+    for (const Drawn& drawn : looks_) {
+        if (drawn.look.carried && !drawn.look.stopped && drawn.made.valid()) out.push_back(drawn.look.number);
+    }
+    return out;
 }
 
 std::vector<FallingCells::Look> FallingCells::looks() const {

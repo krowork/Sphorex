@@ -80,16 +80,14 @@ public:
     void show_on_grid(bool on) noexcept { on_grid_ = on; }
 
     /// Some seconds more: those falling now, as CellFall::falling() has them,
-    /// and those that stopped meanwhile.
+    /// and those that stopped meanwhile. Until all those stopped are `written`
+    /// in the world they are drawn.
     void advance(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling,
-                 const std::vector<terrain::FallingPiece>& stopped, double seconds);
-    /// Only those that fly go on, and all else waits.
-    void fly(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling, double seconds);
-    /// Those stopped go on fading in, and all else waits.
-    void fade_stopped(const DeepBall& ball, double seconds);
-    /// Are the meshes of one just let loose still being made, on another
-    /// thread? It is not to go on until they are.
-    [[nodiscard]] bool making() const;
+                 const std::vector<terrain::FallingPiece>& stopped, double seconds, bool written = true,
+                 std::span<const std::uint64_t> waiting = {});
+    /// Those just let loose whose meshes are still being made, on another
+    /// thread. They are not to go on until they are.
+    [[nodiscard]] std::vector<std::uint64_t> making() const;
     /// Nothing is drawn any more.
     void clear() { looks_.clear(); }
     [[nodiscard]] std::vector<Look> looks() const;

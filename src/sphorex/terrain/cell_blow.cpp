@@ -35,6 +35,8 @@ constexpr double kAroundStepM = 0.5;
 /// How fast what is knocked off one goes at most (m/s), and turns (radians a second).
 constexpr double kFlungMost = 6.0;
 constexpr double kFlungSpin = 2.0;
+/// Of more written at once than this, none is asked for which blows it has to do with.
+constexpr std::size_t kManyWritten = 4096;
 
 }  // namespace
 
@@ -200,6 +202,26 @@ std::optional<bool> Pieces::stands(const FallingPiece& piece, const Hit& hit) {
     look_at_blow(piece, hit);
     if (blows_.at(piece.number).stage == Blow::Stage::Known) return true;
     return std::nullopt;
+}
+
+void Pieces::forget_blows(std::span<const CellEdit> edits) {
+    if (edits.size() > kManyWritten) blows_.clear();
+    // One on a roof or a floor is told from some way around it too.
+    if (std::ranges::any_of(edits, [](const CellEdit& edit) { return is_open(edit.contents); })) {
+        std::erase_if(blows_, [](const auto& its) { return its.second.down; });
+    }
+    for (const CellEdit& edit : edits) {
+        if (blows_.empty()) return;
+        std::erase_if(blows_, [&](const auto& its) { return its.second.looked_at(edit.id); });
+        // What comes to lie beside what it looked at only holds it better.
+        if (!is_open(edit.contents)) continue;
+        for (DeepCellId near : cells_.around(edit.id)) {
+            const std::uint32_t first = near.shell > 0 ? near.shell - 1 : 0, last = near.shell + 1;
+            for (near.shell = first; near.shell <= last; ++near.shell) {
+                std::erase_if(blows_, [&](const auto& its) { return its.second.looked_at(near); });
+            }
+        }
+    }
 }
 
 bool Pieces::look_blows(std::vector<DeepCellId>& left) {

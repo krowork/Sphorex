@@ -281,14 +281,12 @@ public:
     /// Has the pieces fall for some seconds. Returns those that stopped, each
     /// `fallen` a whole number of cells, or `landed`, whose cells are written.
     /// Who writes may take a while to: until it is all where Read finds it, the
-    /// cells are not `written`, and count as if they were.
-    std::vector<FallingPiece> step(double seconds, bool written = true);
+    /// cells are not `written`, and count as if they were. Those of these
+    /// numbers stay where they are meanwhile.
+    std::vector<FallingPiece> step(double seconds, bool written = true, std::span<const std::uint64_t> waiting = {});
     [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept;
     /// How many of those a blast threw. They hold back none of the others.
     [[nodiscard]] std::size_t flying() const noexcept;
-    /// Has only those fly on, as step() does too, without writing anything: for
-    /// who is still writing what the last step gave.
-    void fly(double seconds);
     /// Nothing falls or flies, nor may be about to.
     [[nodiscard]] bool still() const noexcept { return searched() && falling().empty(); }
     /// Has all that is loose, or may be, fall and stop at once.

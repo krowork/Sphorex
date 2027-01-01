@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -525,4 +526,43 @@ TEST_CASE(cells_are_put_in_their_turn_while_it_falls_on_another_thread) {
     p.world.put_meanwhile(p.up(40), kRock);
     p.world.settle();
     CHECK(p.world.settled() && p.at(p.up(40)) == kRock);
+}
+
+TEST_CASE(what_turns_over_waits_for_none_of_what_is_written) {
+    Pillar p(12);
+    p.world.show_falling_on_grid(false);
+    p.world.settle();
+    // A large ball in the air, which one cell beside it taken away lets loose.
+    const DeepCamera::Frame l = p.camera.local();
+    const Vec3 middle = p.camera.eye - l.ahead * 20.0 + l.up * 20.0;
+    CHECK(p.world.fill(middle, 7.0, kRock) > 500);
+    const DeepCellId beside = *p.world.ball().locate(middle + l.up * 7.5);
+    p.world.put(beside, kRock);
+    p.world.settle();
+    p.dig(p.up(0));
+    const auto pillar = [&]() -> std::optional<FallingCells::Look> {
+        for (const FallingCells::Look& look : p.world.falling()) {
+            if (look.turn && !look.stopped) return look;
+        }
+        return std::nullopt;
+    };
+    for (int i = 0; i < 2'000 && !(pillar() && pillar()->turn->angle > 0.05); ++i) p.world.fall(1.0 / 60.0);
+    CHECK(pillar().has_value());
+    p.dig(beside);
+    // It goes on all the time that the ball is taken out of the grid.
+    std::size_t frames = 0, still = 0;
+    double angle = pillar() ? pillar()->turn->angle : 0.0;
+    bool loose = false;
+    for (int i = 0; i < 60; ++i) {  // long before it meets anything
+        p.world.fall(1.0 / 60.0);
+        const auto now = pillar();
+        if (!now) break;
+        ++frames;
+        still += now->turn->angle == angle;
+        angle = now->turn->angle;
+        loose = loose || p.world.falling().size() > 1;
+    }
+    CHECK(loose && frames == 60 && still == 0);
+    p.world.settle();
+    CHECK(p.world.settled());
 }

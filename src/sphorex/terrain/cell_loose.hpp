@@ -30,6 +30,10 @@ struct Search {
     CellMap<int> from_loose, from_standing;
     std::queue<std::pair<DeepCellId, int>> leaves, standing;
     bool collapses = false;  ///< it was held, but too heavy: others may be now
+    [[nodiscard]] bool looked_at(const DeepCellId& cell) const {
+        return seen.contains(cell) || stand.contains(cell) || from_loose.contains(cell) || carried.contains(cell) ||
+               settled.contains(cell);
+    }
 };
 
 class Loose {

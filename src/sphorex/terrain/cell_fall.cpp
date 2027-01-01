@@ -20,6 +20,7 @@ public:
         : cells(ball, std::move(read), std::move(write), matters) {
         if (Rough::is_for(ball)) rough.emplace(cells);
         cells.on_write = [this](std::span<const CellEdit> edits) {
+            pieces.forget_blows(edits);
             forget();
             pieces.written(edits);
             if (rough) rough->written(edits);
@@ -51,7 +52,6 @@ public:
 
 private:
     void forget() {
-        pieces.forget_blows();
         blasts.forget_blow();
         bearing.begin_again();
     }
@@ -86,6 +86,7 @@ void CellFall::edited(std::span<const DeepCellId> cells) {
     engine_->cells.all_written();
     // What was found so far may be so no more.
     engine_->cells.forget_known();
+    engine_->pieces.forget_blows();
     engine_->begin_again();
     if (engine_->rough) engine_->rough->edited(cells);
     const Cells& now = engine_->cells;
@@ -172,7 +173,7 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
 
 void CellFall::keep_from(const std::optional<Vec3>& place) { engine_->pieces.keep_from(place); }
 
-std::vector<FallingPiece> CellFall::step(double seconds, bool written) {
+std::vector<FallingPiece> CellFall::step(double seconds, bool written, std::span<const std::uint64_t> waiting) {
     if (written) engine_->cells.all_written();
     if (still()) {
         engine_->pieces.calm();
@@ -183,14 +184,12 @@ std::vector<FallingPiece> CellFall::step(double seconds, bool written) {
         engine_->cells.forget_known();
         if (engine_->rough) engine_->rough->forget_known();
     }
-    return engine_->pieces.step(seconds);
+    return engine_->pieces.step(seconds, waiting);
 }
 
 const std::vector<FallingPiece>& CellFall::falling() const noexcept { return engine_->pieces.falling(); }
 
 std::size_t CellFall::flying() const noexcept { return engine_->pieces.flying(); }
-
-void CellFall::fly(double seconds) { engine_->pieces.fly(seconds); }
 
 void CellFall::settle() {
     while (!still()) {

@@ -86,7 +86,6 @@ bool Pieces::lay_down(FallingPiece& piece) {
     if (piece.body_) {
         // So many cells are written as they are looked at, for no frame to be of all.
         if (t.looked == 0) begin_again_();
-        cells_.forget_known();  // to keep that up to date with each takes longer than to read it again
         const std::size_t most = std::max(kLayCells, t.lies->size() / kLayWrites);
         const auto some = std::span(*t.lies).subspan(t.looked, std::min(most, t.lies->size() - t.looked));
         const std::vector<FallingPiece::Part> lie = cells_.lie(some, false);
@@ -113,11 +112,12 @@ bool Pieces::lay_down(FallingPiece& piece) {
     return true;
 }
 
-std::vector<FallingPiece> Pieces::step(double seconds) {
+std::vector<FallingPiece> Pieces::step(double seconds, std::span<const std::uint64_t> waiting) {
     std::vector<FallingPiece> stopped;
     fly(seconds);
     land_thrown(stopped);
     for (FallingPiece& piece : falling_) {
+        if (std::ranges::find(waiting, piece.number) != waiting.end()) continue;
         if (move(piece, seconds)) stopped.push_back(std::exchange(piece, {}));
     }
     std::erase_if(falling_, [](const FallingPiece& piece) { return piece.parts.empty(); });

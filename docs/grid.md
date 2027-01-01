@@ -117,6 +117,7 @@ include/sphorex/
   · deep: the ball of cells of a metre
   ball_layout.hpp   the shells of a ball and their depths: BallShells, mean_edge_angle, ball_shell_count, ball_depth_starts, kMaxDeepDepth
   deep_ball.hpp     DeepBall: a ball of cells of a metre on a planet, by DeepCellId and ChunkKey; fine_triangle_area; ChunkCells, PackedCells
+  deep_ray.hpp      DeepRay: the cells of a DeepBall a ray goes through, one by one
   deep_view.hpp     ChunkSelection: the chunks of a DeepBall an eye needs, update by update
   deep_mesh.hpp     build_chunk_mesh: the faces between the contents of a chunk, with its halo and skirts
   sphorex.hpp       umbrella header
@@ -186,7 +187,7 @@ src/sphorex/        implementations, in the same folders; the detail.hpp files h
 tests/              unit tests (own micro-framework, no dependencies)
   test_framework.hpp, test_main.cpp  the micro-framework and its runner (filter, --list, --only)
   discover_tests.cmake  makes each TEST_CASE a ctest test of its own
-  test_*.cpp          one file per component of the core (grid, math_geo, cell_id, deep_ball, deep_view, deep_mesh, sphere_field, view, random, progress) and per model
+  test_*.cpp          one file per component of the core (grid, math_geo, cell_id, deep_ball, deep_ray, deep_view, deep_mesh, sphere_field, view, random, progress) and per model
   *_fixtures.hpp      what they share: random directions on the sphere, and the planets of the climate tests
 examples/           lava_planet.cpp, mushroom_wood.cpp: planets with a ground and trees of one's own; viewer_mushrooms.cpp: the latter in the viewer; deep.params: every parameter of a deep planet at its default
 viewer/             optional raylib viewer of the deep planet (see Viewer sources)

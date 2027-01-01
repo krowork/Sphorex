@@ -11,6 +11,7 @@ add_executable(sphorex_tests
     test_deep_geology.cpp
     test_deep_mesh.cpp
     test_deep_planet.cpp
+    test_deep_ray.cpp
     test_deep_relief.cpp
     test_deep_terrain.cpp
     test_deep_valleys.cpp

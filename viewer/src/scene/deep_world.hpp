@@ -178,10 +178,11 @@ public:
     static constexpr std::size_t kMostPicked = 6'000;
 
     /// The first cell of the ball along a ray that is not air, within a
-    /// distance (m), and the point just before it, in the air.
+    /// distance (m), and the point just before it, in the air. None the ray
+    /// goes through is passed over (DeepRay), however little it cuts of it.
     struct Hit {
         DeepCellId cell;
-        Vec3 point;   ///< where the ray meets it
+        Vec3 point;   ///< where the ray meets it, a little within it
         Vec3 before;  ///< a little before, in the cell it came from
     };
     [[nodiscard]] std::optional<Hit> cast(const Vec3& from, const Vec3& direction, double distance) const;

@@ -9,7 +9,7 @@
 namespace sphorex::viewer {
 
 /// Whether something stands over the eye within kReachM. A ray that long
-/// through the cells takes about a millisecond: it is cast again only once
+/// through the cells takes about half a millisecond: it is cast again only once
 /// the eye is in another cell, or the cells changed (forget()).
 class RoofOver {
 public:

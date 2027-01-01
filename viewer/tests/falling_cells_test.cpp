@@ -122,7 +122,11 @@ TEST_CASE(falling_cells_come_down_after_a_blast) {
     const auto ground = p.world.cast(beside, -beside.normalized(), 20.0);
     CHECK(ground.has_value());
     if (!ground) return;
-    const std::size_t taken = p.world.changes().explode(ground->before, 100.0);
+    // This high over it: what flies, and how far, changes much with the place.
+    const DeepBall& ball = p.world.ball();
+    const double top = ball.boundary(ground->cell.shell + 1);
+    const Vec3 charge = beside.normalized() * (top + 0.0823 * ball.shell_thickness());
+    const std::size_t taken = p.world.changes().explode(charge, 100.0);
     CHECK(taken > 20 && taken < 1'000);
     CHECK(!p.world.changes().settled() && p.world.contents(ground->point) == kAir);
     // What it throws is drawn flying, in every frame of its way, whatever is being written.

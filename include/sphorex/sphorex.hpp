@@ -20,6 +20,7 @@
 #include "sphorex/deep_ball.hpp"
 #include "sphorex/quad_grid.hpp"
 #include "sphorex/deep_mesh.hpp"
+#include "sphorex/deep_ray.hpp"
 #include "sphorex/deep_view.hpp"
 
 namespace sphorex {

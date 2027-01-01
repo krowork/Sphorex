@@ -357,6 +357,31 @@ TEST_CASE(deep_world_lets_the_sea_into_what_is_dug) {
     CHECK(digs && world.solid(digs->point));
 }
 
+TEST_CASE(deep_world_casts_through_the_corners_of_cells) {
+    // A block in the air, and rays that cut its corner by a tenth of a cell.
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    const DeepBall& ball = world.ball();
+    const DeepCamera camera = world.stand(20.0, 10.0, 30.0);
+    const DeepCellId block = *ball.locate(camera.eye);
+    CHECK(world.changes().put(block, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock)));
+    const SphericalQuad quad = ball.quad(block);
+    const double radius = 0.5 * (ball.boundary(block.shell) + ball.boundary(block.shell + 1));
+    const double cell = ball.shell_thickness();
+    for (std::size_t k = 0; k < 4; ++k) {
+        const Vec3 corner = quad.at[k] * radius;
+        const Vec3 one = (quad.at[(k + 1) % 4] * radius - corner).normalized();
+        const Vec3 other = (quad.at[(k + 3) % 4] * radius - corner).normalized();
+        const Vec3 along = (other - one).normalized(), in = (one + other).normalized();
+        for (int i = 0; i < 20; ++i) {
+            const double back = (3.0 + 0.01 * i) * cell;
+            const auto hit = world.cast(corner + in * (0.05 * cell) - along * back, along, 6.0 * cell);
+            CHECK(hit && hit->cell == block && ball.locate(hit->point) == block);
+            CHECK(hit && world.room_at(*hit).has_value());
+            CHECK(!world.cast(corner - in * (0.05 * cell) - along * back, along, 6.0 * cell));
+        }
+    }
+}
+
 TEST_CASE(deep_view_leaves_out_what_is_just_behind_the_eye) {
     // Metres away, on a ball of the Earth's size: the rounding of the sides
     // must not be taken as a share of its radius.

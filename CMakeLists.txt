@@ -32,6 +32,7 @@ add_library(sphorex
     src/sphorex/deep_ball.cpp
     src/sphorex/quad_grid.cpp
     src/sphorex/deep_mesh.cpp
+    src/sphorex/deep_ray.cpp
     src/sphorex/deep_view.cpp
 )
 add_library(sphorex::sphorex ALIAS sphorex)

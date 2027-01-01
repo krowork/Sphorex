@@ -471,7 +471,7 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
 
 std::optional<DeepWorld::Hit> DeepWorld::cast_to_dig(const Vec3& from, const Vec3& direction, double distance) const {
     std::optional<Hit> hit = cast(from, direction, distance, false);
-    if (hit && contents(hit->point) == kWater && changes_->fed(hit->cell)) {
+    if (hit && contents_of(ball().cell_of(hit->cell)) == kWater && changes_->fed(hit->cell)) {
         if (std::optional<Hit> behind = cast(from, direction, distance, true)) return behind;
     }
     return hit;
@@ -480,18 +480,19 @@ std::optional<DeepWorld::Hit> DeepWorld::cast_to_dig(const Vec3& from, const Vec
 std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& direction, double distance,
                                               bool solid_only) const {
     const DeepBall& ball = terrain_->ball();
-    const Vec3 d = direction.normalized();
-    const double step = 0.2 * ball.shell_thickness();
-    std::optional<DeepCellId> last;
-    for (double s = 0.0; s <= distance; s += step) {
-        const Vec3 p = from + d * s;
-        const std::optional<DeepCellId> id = ball.locate(p);
-        if (!id || id == last) continue;
-        last = id;
-        const std::uint8_t met = contents_of(ball.cell_of(*id));
+    // The points are this far within their cells, or in their middle if the ray
+    // cuts less of them: on the face between two a point is of either.
+    const double within = 0.01 * ball.shell_thickness();
+    DeepRay ray(ball, from, direction);
+    Vec3 before = from;
+    for (; ray.cell() && ray.enters() <= distance; ray.next()) {
+        const double inside = std::min(within, 0.5 * (ray.leaves() - ray.enters()));
+        const std::uint8_t met = contents_of(ball.cell_of(*ray.cell()));
         if (met != kAir && !(solid_only && met == kWater)) {
-            return Hit{*id, p, from + d * std::max(0.0, s - step)};
+            // The eye's own cell is met where the eye is.
+            return Hit{*ray.cell(), ray.enters() > 0.0 ? ray.at(ray.enters() + inside) : from, before};
         }
+        before = ray.at(ray.leaves() - inside);
     }
     return std::nullopt;
 }

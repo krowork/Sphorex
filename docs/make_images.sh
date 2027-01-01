@@ -65,7 +65,7 @@ jpg() {
 tropic=(--stand 2.43 122.60)
 valley=(--stand 11.4549 -92.0626)
 river_valley=(--stand -1.9064 142.5133 --deep-height 600 --look 275 -18)
-river_woods=(--stand -20.3763 -58.1461 --no-clouds)
+river_woods=(--stand -14.9153 -153.8043 --no-clouds)
 side=(--stand 15 150 --time 0.3)
 
 orbit() {
@@ -85,7 +85,7 @@ ground() {
     jpg coast-tropical 1020
     shot desert --stand -23.25 142.50 --deep-height 40 --look 0 -3
     jpg desert 1020
-    # A savanna, for the clouds over it.
+    # A desert, for the clouds over it.
     shot altocumulus --stand -20.3250 140.1391 --deep-height 40 --look 28 -1
     jpg altocumulus 1020
     shot snowy-peaks --stand 45.30 -24.89 --deep-height 400 --look 0 0
@@ -95,16 +95,16 @@ ground() {
     jpg river 1020
     shot river-valley "${river_valley[@]}"
     jpg river-valley 1020
-    shot river-woods "${river_woods[@]}" --deep-height 300 --look 120 -20
+    shot river-woods "${river_woods[@]}" --deep-height 300 --look 305 -20
     jpg river-woods 1020
 }
 
 biomes() {
     echo "the ground of more biomes, and a plateau under snow"
-    shot grassland --stand -27.0102 177.4418 --deep-height 40 --look 0 -3
+    shot grassland --stand -31.0140 -171.4819 --deep-height 40 --look 135 -3
     jpg grassland 1020
     # Dry grass down to a shallow sea.
-    shot savanna --stand -17.1467 58.8292 --deep-height 40 --look 0 -5
+    shot savanna --stand -16.8884 -168.7220 --deep-height 40 --look 180 -5
     jpg savanna 1020
     shot taiga --stand -50.2411 -55.5410 --deep-height 40 --look 0 -3
     jpg taiga 1020
@@ -124,8 +124,8 @@ samples() {
     sample savanna 13.59 60.27
     sample desert -23.25 142.50
     sample cold-desert -27.96 138.02
-    sample grassland -27.0102 177.4418
-    sample temperate-forest -23.1125 -48.6004
+    sample grassland -31.0140 -171.4819
+    sample temperate-forest -0.0580 -113.8439
     sample taiga -50.2411 -55.5410
     sample cold-steppe 13.59 60.27
     sample tundra 7.8169 147.1491
@@ -145,7 +145,7 @@ isometric() {
     shot isometric --stand 45.30 -24.89 --look 0 0 --deep-iso 8000 --no-clouds
     jpg isometric 1020
     # The river of river-woods, once all round.
-    record isometric-turn 60 "${river_woods[@]}" --look 120 0 --deep-iso 1200 --record-turn 6
+    record isometric-turn 60 "${river_woods[@]}" --look 305 0 --deep-iso 1200 --record-turn 6
     gif isometric-turn 10 480
 }
 
@@ -173,7 +173,7 @@ walk_animations() {
     echo "a walk along a valley, and a climb up a hillside"
     record walk 80 "${valley[@]}" --deep-height 1.7 --look 45 0 --record-walk 0.8 --record-turn -0.25
     gif walk 8 480
-    # Up a hillside of dry grass, in the afternoon sun.
+    # Up a hillside of sand, in the afternoon sun.
     record hillside 64 --stand -20.8807 140.6621 --deep-height 1.7 --look 90 0 --time 3.507 --record-walk 1.5
     gif hillside 8 480
 }
@@ -207,7 +207,7 @@ biome_walks() {
 
 open_walks() {
     echo "walks in the open biomes"
-    biome_walk savanna -16.3294 144.3126 0
+    biome_walk savanna 13.59 60.27 0
     biome_walk desert -22.5912 147.4851 315
     biome_walk cold-desert -25.9602 145.1259 45 --no-clouds  # else overcast
     biome_walk grassland -31.0140 -171.4819 135
@@ -219,7 +219,7 @@ forest_walks() {
     echo "walks in the forests"
     biome_walk tropical-forest -7.2349 140.5942 315
     biome_walk temperate-forest -0.0580 -113.8439 270
-    biome_walk taiga -30.3867 166.0730 45 --no-clouds  # else overcast
+    biome_walk taiga -50.45273 -55.80706 240 --no-clouds  # else overcast
 }
 
 # The maps' pictures: the four side by side, and three of them alone.

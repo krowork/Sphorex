@@ -57,7 +57,7 @@ The meshes are sent to the GPU as they come, some each frame, and those no longe
 
 The ground is drawn first, then the water over it from both sides, blended: its colour lets through what is behind it as water does, `1 − exp(−σ·d)` over the way `d` through it (σ = 0.06 per metre by default, `deep.view.water_sigma`: the bottom is gone some 50 m down; rivers and lakes, which carry silt, 0.35, `deep.view.fresh_sigma`: some 8 m), so shallow water shows the sand and deep water is dark blue, with the sky reflected at grazing angles. Near the eye it shows waves, a [texture](themes.md#textures) that moves in real time, however fast the planet's goes: on the sea and the lakes each of its sizes drifts its own way, and in the rivers they run with the water, down their winding course, from 0.6 m/s on the flat to 2.5 in a gorge and slower by the banks (`DeepWaters::flow()`, which the normals of the water's top carry to the shader, in cells up to 32 m thick). Under the water, everything fades into its colour by the way to it, with the σ of that water. Each face has the colour of its material, with a grain fixed to the world; the sides of a layer of plants show the soil under them. The sun casts the terrain's shadows ([`deep_shadows.glsl`](../viewer/shaders/deep_shadows.glsl)), and on the surface what is far is blurred. The trees and the hills up to 400 m from the eye cast theirs in view or not, so the shadows do not come and go as it turns; and the map's texels stay in place on the ground as the eye moves ([`shadow_grid.hpp`](../viewer/src/scene/shadow_grid.hpp)).
 
-<p align="center"><img src="images/savanna.jpg" alt="Dry grass and acacias down to a beach and a shallow sea whose water shows its sandy bottom, darkening further out" width="70%"></p>
+<p align="center"><img src="images/savanna.jpg" alt="Dry grass, acacias and mangroves down to a beach and a shallow sea whose water shows its sandy bottom" width="70%"></p>
 <p align="center"><sub>Shallow water shows the sand under it, and darkens as it deepens.</sub></p>
 
 A second line over the view gives the climate of the ground under the eye: its biome and the material under the feet (up to 20 m down), its height, mean and summer temperatures, rain and ice sheet (`DeepClimate::climate_at`), or how deep the sea is.
@@ -209,7 +209,7 @@ The wheel, `PageUp` and `PageDown` or the zoom slider bring it nearer or farther
 As there is no horizon in the window, its detail is that of its narrow view in full, not as its square root as with the binoculars, the sharp map of the terrain's shadows is around the place looked at rather than the eye, and nothing far is blurred (`DeepIso` in [`deep_controls.hpp`](../viewer/src/scene/deep_controls.hpp), `DeepCamera::focus_m`).
 
 <p align="center">
-  <img src="images/isometric.jpg" alt="Snowy peaks and a green valley among them in the isometric view, without a horizon" width="49%">
+  <img src="images/isometric.jpg" alt="Snowy peaks and the valleys among them in the isometric view, without a horizon" width="49%">
   <img src="images/isometric-turn.gif" alt="The isometric view turning once round a river lined with jungle that winds through a savanna" width="49%">
 </p>
 <p align="center"><sub>Left: the snowy peaks from 8 km (<code>--deep-iso 8000</code>). Right: once round a river through the savanna, 1 200 m from it, 6° a frame (<code>--record-turn</code>).</sub></p>

@@ -29,7 +29,7 @@ The terrain is made in two scales. `TectonicPlanet` and `ColumnPlanet` make the 
 * **Chunks known without generating them.** `uniform_material` and `classify` (a `ChunkClassifier` for `ChunkSelection`) tell which chunks are all rock, water or air from bounds of the elevation over them that are never too narrow, so most of the chunks under the ground and in the sky are never made. On the Earth, from 2 m over the ground with a 1080-pixel window 60° high, some 2 600 chunks are selected in view, a fifth of them all rock or air after all.
 * **Meshing.** `generate` gives a chunk's cells and its halo, the cells around it, to the bit as the chunks there have them, for `build_chunk_mesh`. `material` gives what one cell of any level holds, as `generate` would, without the rest of its chunk.
 
-<p align="center"><img src="../images/hillside.gif" alt="A walk on foot up a hillside of dry grass, the ground sloping under the feet" width="60%"></p>
+<p align="center"><img src="../images/hillside.gif" alt="A walk on foot up a hillside of sand, step by step" width="60%"></p>
 <p align="center"><sub>Up a hillside, 1.5 m a frame (<code>--record-walk</code>), in the viewer.</sub></p>
 
 ## Edits

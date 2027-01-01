@@ -23,12 +23,15 @@ constexpr double kWalkStepS = 0.05;
 constexpr double kSettledS = 1000.0;
 /// The balls that --record-dig digs (radius, m).
 constexpr double kDigRadius = 1.5;
+/// How far to the side what it lets loose takes who watches to be (m).
+constexpr double kBesideM = 1000.0;
 constexpr double kDegree = std::numbers::pi / 180.0;
 
-/// Digs a ball where the centre of the view meets the ground within reach.
+/// Digs a ball where the centre of the view meets the ground, as far as a blast
+/// reaches: from there a tree is seen whole as it falls.
 /// True if it did.
 bool dig(DeepWorld& world, const DeepCamera& camera) {
-    const auto hit = world.cast_to_dig(camera.eye, camera.frame().ahead, kEditReachM);
+    const auto hit = world.cast_to_dig(camera.eye, camera.frame().ahead, kBlastReachM);
     if (!hit) return false;
     world.fill(hit->point, kDigRadius, static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
     return true;
@@ -103,12 +106,15 @@ DeepRecorder::Moved DeepRecorder::step_ground(const RecordScene& scene) const {
         }
     }
     if (options_.record_fall_s > 0.0) {
+        // As if who watches were far to the right: what turns over goes to the
+        // left, across the view, not away from the eye, where it would not be seen to.
+        const Vec3 beside = scene.camera.eye + scene.camera.frame().right * kBesideM;
         // What takes some frames in the window, in this one.
         const auto finish = [&] {
-            while (!scene.world.only_falls()) dug = scene.world.fall(0.0, scene.camera.eye).changed || dug;
+            while (!scene.world.only_falls()) dug = scene.world.fall(0.0, beside).changed || dug;
         };
         finish();
-        (void)scene.world.fall(options_.record_fall_s, scene.camera.eye);
+        (void)scene.world.fall(options_.record_fall_s, beside);
         finish();
     } else {
         scene.world.settle();

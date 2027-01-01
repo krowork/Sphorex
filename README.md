@@ -54,6 +54,7 @@ More in [Geometry](docs/grid.md#geometry).
 | Model | Class | What it gives |
 |---|---|---|
 | [Terrain](docs/planets/terrain.md) | `TectonicPlanet`, `ColumnPlanet`, `DeepTerrain` | Plates, mountain ranges, trenches and ridges, a movable sea, and the ground of a deep planet with its detail and caves |
+| [Physics](docs/planets/physics.md) | `CellFall` | What an edit leaves without support falls, turns over, breaks and brings down what it hits, by what each material weighs and bears; explosions |
 | [Star and orbit](docs/planets/star.md#star-and-orbit) | `StarSystem` | Keplerian orbit, tilted spin axis, starlight at any time and place |
 | [Climate](docs/planets/climate.md#land-and-sea) | `ZonalClimate`, `ClimateMap` | Seasonal temperatures on land and sea, sea ice, snow |
 | [Rain](docs/planets/climate.md#precipitation) | `Precipitation` | Winds, moisture, cloud cover, rain and snow, coupled to the climate |

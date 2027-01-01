@@ -6,8 +6,8 @@
 #
 #   docs/make_images.sh [work folder] [part...]
 #
-# The parts are orbit, ground, biomes, samples, moon, isometric, animations,
-# biome-walks, maps and map-pictures (the maps' pictures without their
+# The parts are orbit, ground, biomes, samples, moon, isometric, physics,
+# animations, biome-walks, maps and map-pictures (the maps' pictures without their
 # animations); all but map-pictures, which maps includes, by default. The animations may be made
 # apart, as sky-animations, walk-animations and flight-animations, and the
 # walks in the biomes as open-walks and forest-walks: two runs at once, each
@@ -23,7 +23,7 @@ viewer=${VIEWER:-$root/build-viewer/viewer/sphorex_viewer}
 out=$root/docs/images
 work=${1:-$(mktemp -d)}
 shift $(($# > 0 ? 1 : 0))
-(($# > 0)) || set -- orbit ground biomes samples moon isometric animations biome-walks maps
+(($# > 0)) || set -- orbit ground biomes samples moon isometric physics animations biome-walks maps
 parts=("$@")
 mkdir -p "$work" "$out"
 cd "$work"
@@ -149,6 +149,22 @@ isometric() {
     gif isometric-turn 10 480
 }
 
+physics() {
+    echo "a birch cut through, a pillar of sandstone blown up, and one with a hole"
+    # In cells of 32 cm, its trunk cut 44 m away.
+    record felled 46 --stand -50.45273 -55.80706 --deep-height 1.7 --look 246 0 --no-clouds \
+        --set deep.depth=48 --record-dig 3 --record-fall 0.12
+    gif felled 10 560
+    local pillar=(--stand -23.249109290093678 142.499578476932 --deep-height 1.7 --no-clouds)
+    record blast 44 "${pillar[@]}" --look 336 4 --record-blast 500 --record-fall 0.1
+    gif blast 10 560
+    # Dug through at the foot, where what is left bears it, and at the neck.
+    record pillar-foot 8 "${pillar[@]}" --look 336 5 --record-dig 3
+    record pillar-neck 8 "${pillar[@]}" --look 336 17 --record-dig 4 --record-fall 0.6
+    magick pillar-foot/frame_0000.png pillar-foot/frame_0007.png pillar-neck/frame_0007.png -gravity center \
+        -crop 620x860+0+0 +repage -resize 340x +append -quality 85 "$out/pillar.jpg"
+}
+
 animations() {
     sky_animations
     walk_animations
@@ -251,7 +267,7 @@ maps() {
 
 for part in "${parts[@]}"; do
     case $part in
-        orbit | ground | biomes | samples | moon | isometric | animations | maps) "$part" ;;
+        orbit | ground | biomes | samples | moon | isometric | physics | animations | maps) "$part" ;;
         sky-animations) sky_animations ;;
         walk-animations) walk_animations ;;
         flight-animations) flight_animations ;;
@@ -259,7 +275,7 @@ for part in "${parts[@]}"; do
         open-walks) open_walks ;;
         forest-walks) forest_walks ;;
         map-pictures) map_pictures ;;
-        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, isometric, animations, sky-animations, walk-animations, flight-animations, biome-walks, open-walks, forest-walks, maps or map-pictures)" >&2; exit 1 ;;
+        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, isometric, physics, animations, sky-animations, walk-animations, flight-animations, biome-walks, open-walks, forest-walks, maps or map-pictures)" >&2; exit 1 ;;
     esac
 done
 ls -la "$out"

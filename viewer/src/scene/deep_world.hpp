@@ -12,6 +12,7 @@
 #include <sphorex/sphorex.hpp>
 #include <sphorex/terrain.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -205,12 +206,19 @@ public:
     /// stay where they are, and all that edits the world waits for those asked for.
     void explode_meanwhile(const Vec3& place, double tnt_kg);
     /// Whether any of those is not in the world yet.
-    [[nodiscard]] bool exploding() const noexcept { return blasting_ || !blasts_.empty(); }
+    [[nodiscard]] bool exploding() const noexcept { return blasting_ || std::ranges::any_of(jobs_, &Job::blast); }
     /// The cell that a new one goes in against what a ray hit: the one the
     /// ray came through. None if that holds neither air nor water.
     [[nodiscard]] std::optional<DeepCellId> room_at(const Hit& hit) const;
     /// Sets what a cell holds. True if it changed.
     bool put(const DeepCellId& cell, std::uint8_t contents);
+    /// put() and fill(), for no frame to wait for them: with anything being
+    /// worked out or written (fall_meanwhile()) they wait for it on that
+    /// thread, in order with the explosions, and are told of once in the world
+    /// (Fallen::changed, and Fallen::put). Else one cell is put at once.
+    /// False if it is known by now that they change nothing.
+    bool put_meanwhile(const DeepCellId& cell, std::uint8_t contents);
+    bool fill_meanwhile(const Vec3& centre, double radius, std::uint8_t contents);
     /// Has the water that the edits let loose go on for some seconds (0 or
     /// more), a part of it at a time so that it is seen to run. True if it
     /// changed any cell.
@@ -221,6 +229,7 @@ public:
     struct Fallen {
         bool changed = false;     ///< any cell, all of them in the world by now
         std::size_t stopped = 0;  ///< cells of the pieces that stopped
+        bool put = false;         ///< something other than air, by put_meanwhile() or fill_meanwhile(), after a wait
     };
     /// Has what the edits left with nothing to hold it up (terrain::CellFall)
     /// fall for some seconds more, and looks for more of it, a part at a time.
@@ -342,24 +351,31 @@ private:
     [[nodiscard]] bool rests() const noexcept { return fall_->still() && writing_.empty() && opened_.empty(); }
     /// An explosion, whole: on either thread.
     std::size_t blow_up(const Vec3& place, double tnt_kg);
+    /// put() and fill() themselves: on either thread.
+    bool put_now(const DeepCellId& id, std::uint8_t contents);
+    std::size_t fill_now(const Vec3& centre, double radius, std::uint8_t contents);
     /// What was done on the other thread.
     struct Done {
         Fallen fallen;
         double seconds = 0.0;  ///< of falling
-        std::optional<std::vector<FallingCells::Look>> looks;  ///< but after an explosion
+        std::optional<std::vector<FallingCells::Look>> looks;  ///< but after a Job
     };
-    /// Takes what is done there and begins the next explosion, if any waits.
+    /// Takes what is done there and begins the next job, if any waits.
     /// True if anything goes on.
     bool go_on_working();
-    [[nodiscard]] bool working() const noexcept { return work_.valid() || !blasts_.empty(); }
-    /// Waits for it all, and for the explosions asked for.
+    [[nodiscard]] bool working() const noexcept { return work_.valid() || !jobs_.empty(); }
+    /// Waits for it all, and for the jobs asked for.
     void finish_work();
-    struct Charge {
-        Vec3 place;
-        double kg = 0.0;
+    /// An explosion or an edit, to be made there.
+    struct Job {
+        std::function<bool()> run;  ///< true if it changed any cell
+        bool blast = false;
+        bool puts = false;  ///< something other than air
     };
-    std::deque<Charge> blasts_;  ///< not begun
-    bool blasting_ = false;      ///< work_ is one
+    void ask(Job job);
+    std::deque<Job> jobs_;       ///< not begun
+    bool blasting_ = false;      ///< work_ is an explosion
+    bool on_job_ = false;        ///< or any job
     Fallen untold_;              ///< of what work_ did, until fall_meanwhile() or fall() tells
     double due_s_ = 0.0;         ///< that fall_meanwhile() has not begun to work out
     double working_s_ = 0.0;     ///< and that work_ is of
@@ -396,7 +412,7 @@ private:
     /// With pick_in_background (null without). Last: stopped before what
     /// its picks are made from goes.
     std::unique_ptr<LatestOnly<Ask, Picks>> picker_;
-    /// An explosion or a step of what falls, going on. While it does, fall_,
+    /// A job or a step of what falls, going on. While it does, fall_,
     /// flow_, falling_ and what is to be written are its own: no other thread
     /// changes them. Last too: waited for before they go.
     std::future<Done> work_;

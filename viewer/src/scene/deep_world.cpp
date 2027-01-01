@@ -569,29 +569,36 @@ std::size_t DeepWorld::explode(const Vec3& place, double tnt_kg) {
 }
 
 void DeepWorld::explode_meanwhile(const Vec3& place, double tnt_kg) {
-    blasts_.push_back({place, tnt_kg});
+    ask({.run = [this, place, tnt_kg] { return blow_up(place, tnt_kg) > 0; }, .blast = true});
+}
+
+void DeepWorld::ask(Job job) {
+    jobs_.push_back(std::move(job));
     (void)go_on_working();
 }
 
 bool DeepWorld::go_on_working() {
     if (work_.valid()) {
         if (work_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return true;
-        blasting_ = false;
+        blasting_ = on_job_ = false;
         working_s_ = 0.0;
         Done done = work_.get();
         untold_.changed = untold_.changed || done.fallen.changed;
         untold_.stopped += done.fallen.stopped;
+        untold_.put = untold_.put || done.fallen.put;
         if (done.looks) falling_seen_.add(std::move(*done.looks), done.seconds);
     }
-    if (blasts_.empty()) return false;
-    const Charge next = blasts_.front();
-    blasts_.pop_front();
-    work_ = std::async(std::launch::async, [this, next] {
+    if (jobs_.empty()) return false;
+    const Job next = std::move(jobs_.front());
+    jobs_.pop_front();
+    work_ = std::async(std::launch::async, [next] {
         Done done;
-        done.fallen.changed = blow_up(next.place, next.kg) > 0;
+        done.fallen.changed = next.run();
+        done.fallen.put = done.fallen.changed && next.puts;
         return done;
     });
-    blasting_ = true;
+    blasting_ = next.blast;
+    on_job_ = true;
     return true;
 }
 
@@ -613,6 +620,16 @@ std::size_t DeepWorld::blow_up(const Vec3& place, double tnt_kg) {
 
 std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t contents) {
     finish_work();
+    return fill_now(centre, radius, contents);
+}
+
+bool DeepWorld::fill_meanwhile(const Vec3& centre, double radius, std::uint8_t contents) {
+    // Of fine cells it is long to find them, whatever goes on.
+    ask({.run = [=, this] { return fill_now(centre, radius, contents) > 0; }, .puts = contents != kAir});
+    return true;
+}
+
+std::size_t DeepWorld::fill_now(const Vec3& centre, double radius, std::uint8_t contents) {
     write_fallen(std::nullopt);  // or it would undo this
     const DeepBall& ball = terrain_->ball();
     const double step = 0.3 * ball.shell_thickness();
@@ -668,6 +685,18 @@ std::optional<DeepCellId> DeepWorld::room_at(const Hit& hit) const {
 
 bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents) {
     finish_work();
+    return put_now(id, contents);
+}
+
+bool DeepWorld::put_meanwhile(const DeepCellId& id, std::uint8_t contents) {
+    if (!go_on_working() && writing_.empty()) return put_now(id, contents);
+    // But by what was asked for before it, which may be of the same cell.
+    if (jobs_.empty() && !on_job_ && contents_of(ball().cell_of(id)) == contents) return false;
+    ask({.run = [=, this] { return put_now(id, contents); }, .puts = contents != kAir});
+    return true;
+}
+
+bool DeepWorld::put_now(const DeepCellId& id, std::uint8_t contents) {
     write_fallen(std::nullopt);
     if (store_->set(id, contents).empty()) return false;
     if (contents == kWater) {
@@ -784,7 +813,7 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
     const Fallen now = go_on_falling(seconds, watcher);
     falling_seen_.show(falling_.looks());
     const Fallen before = std::exchange(untold_, {});
-    return {.changed = before.changed || now.changed, .stopped = before.stopped + now.stopped};
+    return {.changed = before.changed || now.changed, .stopped = before.stopped + now.stopped, .put = before.put};
 }
 
 DeepWorld::Fallen DeepWorld::fall_meanwhile(double seconds, const std::optional<Vec3>& watcher) {

@@ -489,3 +489,40 @@ TEST_CASE(falling_cells_are_seen_turned_and_flown_between_steps) {
     const Vec3 flown = *seen.looks().front().flown;
     CHECK(flown.x > 0.5 && flown.x < 3.5);
 }
+
+TEST_CASE(cells_are_put_in_their_turn_while_it_falls_on_another_thread) {
+    Pillar p(6);
+    p.world.settle();
+    // With nothing going on, at once.
+    CHECK(p.world.put_meanwhile(p.up(20), kRock) && p.at(p.up(20)) == kRock);
+    CHECK(!p.world.put_meanwhile(p.up(20), kRock));
+    CHECK(p.world.put_meanwhile(p.up(20), kAir) && p.at(p.up(20)) == kAir);
+    p.world.settle();
+    // After an explosion, in the order asked for.
+    const Vec3 place = p.camera.eye - p.camera.local().up * 1.5;
+    p.world.explode_meanwhile(place, 60.0);
+    CHECK(p.world.put_meanwhile(p.up(30), kRock));
+    CHECK(p.world.put_meanwhile(p.up(30), kAir));
+    CHECK(p.world.put_meanwhile(p.up(30), kRock));
+    CHECK(p.world.put_meanwhile(p.up(30), kAir));
+    CHECK(p.world.fill_meanwhile(place, 1.0, kRock));
+    CHECK(p.world.exploding() && !p.world.settled());
+    bool put = false;
+    for (int i = 0; i < 10'000 && !put; ++i) {
+        const DeepWorld::Fallen fallen = p.world.fall_meanwhile(1.0 / 60.0);
+        put = fallen.put && p.world.contents(place) == kRock;
+        CHECK(!fallen.put || fallen.changed);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(put && p.at(p.up(30)) == kAir && !p.world.exploding());
+    // What is asked for last holds, over what fell.
+    p.world.settle();
+    p.dig(p.up(0));
+    for (int i = 0; i < 40; ++i) {
+        p.world.put_meanwhile(p.up(0), i % 2 == 0 ? kRock : kAir);
+        p.world.fall_meanwhile(1.0 / 60.0);
+    }
+    p.world.put_meanwhile(p.up(40), kRock);
+    p.world.settle();
+    CHECK(p.world.settled() && p.at(p.up(40)) == kRock);
+}

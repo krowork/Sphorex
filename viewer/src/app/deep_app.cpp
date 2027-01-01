@@ -599,9 +599,10 @@ private:
         world_->show_falling_on_grid(view().fades_in(world_->ball().shell_thickness()));
         const DeepWorld::Fallen fallen = world_->fall_meanwhile(dt, eye_.camera.eye);
         if (fallen.changed) roof_.forget();
-        if (fallen.stopped == 0 || eye_.from_above()) return;
+        if ((fallen.stopped == 0 && !fallen.put) || eye_.from_above()) return;
+        // It may have walked into a cell that waited to be put, too.
         walker_.rise_out(*world_, eye_.camera);
-        if (!edited_) edited_ = CellSound{.put = true, .many = fallen.stopped > 1};
+        if (!edited_ && fallen.stopped > 0) edited_ = CellSound{.put = true, .many = fallen.stopped > 1};
     }
 
     /// From above, the left button: dragged, it moves the planet (`input`'s

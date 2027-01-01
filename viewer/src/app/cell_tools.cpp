@@ -57,12 +57,12 @@ std::optional<CellSound> use_tool(DeepWorld& world, const DeepCamera& camera, co
     if (!aim || !aim->allowed) return std::nullopt;
     if (!tool.erase) {
         const auto material = static_cast<std::uint8_t>(tool.material);
-        if (!world.put(aim->cell, material)) return std::nullopt;
+        if (!world.put_meanwhile(aim->cell, material)) return std::nullopt;
         return CellSound{.put = true};
     }
     const bool many = tool.erase_m > 0.0;
-    const bool done = many ? world.fill(aim->hit.point, 0.5 * tool.erase_m, kAir) > 0
-                           : world.put(aim->cell, kAir);
+    const bool done = many ? world.fill_meanwhile(aim->hit.point, 0.5 * tool.erase_m, kAir)
+                           : world.put_meanwhile(aim->cell, kAir);
     return done ? std::optional(CellSound{.many = many}) : std::nullopt;
 }
 
@@ -99,7 +99,7 @@ bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, 
     }
     if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {
         const auto hit = world.cast(camera.eye, ahead, kEditReachM);
-        if (hit && world.fill(hit->before, kWaterRadius, kWater) > 0) {
+        if (hit && world.fill_meanwhile(hit->before, kWaterRadius, kWater)) {
             sound = CellSound{.put = true, .many = true};
             changed = true;
         }

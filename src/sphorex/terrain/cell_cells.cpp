@@ -115,6 +115,7 @@ void Cells::forget_columns() {
 }
 
 std::vector<DeepCellId> Cells::around(const DeepCellId& cell) const {
+    if (const auto within = cells_around_within(cell)) return {within->begin(), within->end()};
     // The same over and under it.
     if (const std::vector<DeepCellId>& known = column(cell).around; !known.empty()) {
         std::vector<DeepCellId> out = known;

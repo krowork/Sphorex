@@ -16,8 +16,9 @@
 // a sea's ice or to more than most_cells(), they are held; if it ends before,
 // all of them are loose. With them go the leaves nearer to them than to
 // anything firm that stands, up to leaf_reach() cells away; and what touches them
-// only by an edge or a corner, as some branches do, if it is joined to nothing else. Leaves joined to
-// nothing firm fall by themselves; what they are joined to is followed too, as
+// only by an edge or a corner, as some branches and leaves do, if it is joined
+// to nothing else. A few firm cells that touch nothing but leaves, as some twigs,
+// hold none: they go with them. Leaves joined to nothing firm fall by themselves; what they are joined to is followed too, as
 // it may be a trunk cut under them, that stood on those leaves alone.
 // Snow that lies on leaves alone holds none: it goes with them, and is shaken
 // off as they fall (its cells are of leaves from then on).

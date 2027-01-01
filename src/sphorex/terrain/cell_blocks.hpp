@@ -237,4 +237,22 @@ struct BySide {
     return out;
 }
 
+/// A cell and the eight of its level that share a corner with it, by the same
+/// bits. None on the edges of a base quad.
+[[nodiscard]] inline std::optional<std::array<DeepCellId, 9>> cells_around_within(const DeepCellId& cell) {
+    const std::uint64_t all = (std::uint64_t{1} << quad_bits(cell.depth)) - 1;
+    const std::uint64_t xs = 0x5555555555555555ull & all, ys = 0xAAAAAAAAAAAAAAAAull & all;
+    const std::uint64_t x = cell.path & xs, y = cell.path & ys;
+    if (x == 0 || x == xs || y == 0 || y == ys) return std::nullopt;
+    std::array<DeepCellId, 9> out;
+    std::size_t n = 0;
+    for (const std::uint64_t across : {x, (x - 1) & xs, ((x | ~xs) + 1) & xs}) {
+        for (const std::uint64_t along : {y, (y - 1) & ys, ((y | ~ys) + 1) & ys}) {
+            out[n] = cell;
+            out[n++].path = across | along;
+        }
+    }
+    return out;
+}
+
 }  // namespace sphorex::terrain::fall

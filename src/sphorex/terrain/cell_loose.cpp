@@ -24,7 +24,7 @@ std::vector<DeepCellId> Loose::begin_again() {
         // Held, for all that is known: it is weighed again.
         weigh = looking_->seen.all();
     } else if (looking_) {
-        (looking_->phase == Search::Phase::LeavesAlone ? leaf_seeds_ : firm_seeds_).insert(looking_->from);
+        look_at(looking_->from, cells_.known(looking_->from));
     }
     looking_.reset();
     return weigh;
@@ -48,12 +48,13 @@ bool Loose::look_on(std::vector<DeepCellId>& loose) {
         case Search::Phase::Firm: return look_firm();
         case Search::Phase::Strays:
         case Search::Phase::Leaves:
+        case Search::Phase::LeafStrays:
             if (!look_with(*looking_, loose)) return false;
             all_go(*looking_, loose);
             return true;
         case Search::Phase::LeavesAlone: break;
     }
-    return look_leaves_alone(loose);
+    return look_leaves_alone();
 }
 
 void Loose::begin_next() {
@@ -107,8 +108,26 @@ bool Loose::look_firm() {
     return held;
 }
 
+template <typename Take>
+void Loose::each_touching(const DeepCellId& cell, const Take& take) const {
+    for (const DeepCellId& column : cells_.around(cell)) {
+        for (int up = -1; up <= 1; ++up) {
+            if ((up < 0 && column.shell == 0) || (up > 0 && column.shell + 1 >= cells_.ball().num_shells())) continue;
+            DeepCellId near = column;
+            near.shell = static_cast<std::uint32_t>(static_cast<int>(near.shell) + up);
+            // Where cells of another size begin, it does without.
+            if (cells_.ball().shell_depth(near.shell) == near.depth) take(near);
+        }
+    }
+}
+
 bool Loose::is_carried(Search& s, const DeepCellId& cell, std::uint8_t contents) const {
-    if (!is_snow(contents) || s.settled.contains(cell)) return false;
+    if (!is_firm(contents) || s.settled.contains(cell)) return false;
+    return (is_snow(contents) && is_carried_snow(s, cell)) || s.carried.contains(cell) || is_carried_twig(s, cell);
+}
+
+bool Loose::is_carried_snow(Search& s, const DeepCellId& cell) const {
+    if (s.held_snow.contains(cell)) return false;
     if (s.carried.contains(cell)) return true;
     std::vector<DeepCellId> with{cell};
     CellSet found;
@@ -127,8 +146,25 @@ bool Loose::is_carried(Search& s, const DeepCellId& cell, std::uint8_t contents)
         }
     }
     const bool carried = lies && !held;
-    (carried ? s.carried : s.settled).insert_all(found);
+    (carried ? s.carried : s.held_snow).insert_all(found);
     return carried;
+}
+
+bool Loose::is_carried_twig(Search& s, const DeepCellId& cell) const {
+    // By corners too: a branch of a tree that stands may be joined to it so.
+    std::vector<DeepCellId> with{cell};
+    CellSet found;
+    found.insert(cell);
+    bool held = false;
+    for (std::size_t i = 0; i < with.size() && !held; ++i) {
+        each_touching(with[i], [&](const DeepCellId& near) {
+            if (held || s.seen.contains(near) || !is_firm(cells_.known(near))) return;
+            held = s.settled.contains(near) || held_.contains(near) || with.size() >= CellFall::kMostStray;
+            if (found.insert(near)) with.push_back(near);
+        });
+    }
+    (held ? s.settled : s.carried).insert_all(found);
+    return !held;
 }
 
 void Loose::look_for_strays(Search& s) {
@@ -145,58 +181,61 @@ void Loose::look_strays(Search& s) const {
     }
     const DeepCellId cell = s.around.back();
     s.around.pop_back();
-    for (const DeepCellId& column : cells_.around(cell)) {
-        for (int up = -1; up <= 1; ++up) {
-            if ((up < 0 && column.shell == 0) || (up > 0 && column.shell + 1 >= cells_.ball().num_shells())) continue;
-            DeepCellId near = column;
-            near.shell = static_cast<std::uint32_t>(static_cast<int>(near.shell) + up);
-            // Where cells of another size begin, it does without.
-            if (cells_.ball().shell_depth(near.shell) != near.depth) continue;
-            const std::uint8_t there = cells_.known(near);
-            if (s.seen.contains(near) || s.stand.contains(near) || !is_firm(there)) continue;
-            if (is_carried(s, near, there)) continue;  // it goes with its leaves
-            std::vector<DeepCellId> with{near};
-            CellSet found;
-            found.insert(near);
-            bool stands = false;
-            for (std::size_t i = 0; i < with.size() && !stands; ++i) {
-                for (const auto& [next, holds] : cells_.joined(with[i])) {
-                    if (!is_firm(holds) || s.seen.contains(next)) continue;
-                    stands = stands || s.stand.contains(next) || with.size() >= CellFall::kMostStray;
-                    if (found.insert(next)) with.push_back(next);
-                }
+    each_touching(cell, [&](const DeepCellId& near) {
+        const std::uint8_t there = cells_.known(near);
+        if (s.seen.contains(near) || s.stand.contains(near) || !is_firm(there)) return;
+        if (is_snow(there) && is_carried_snow(s, near)) return;  // it goes with its leaves
+        std::vector<DeepCellId> with{near};
+        CellSet found;
+        found.insert(near);
+        bool stands = false;
+        for (std::size_t i = 0; i < with.size() && !stands; ++i) {
+            for (const auto& [next, holds] : cells_.joined(with[i])) {
+                if (!is_firm(holds) || s.seen.contains(next)) continue;
+                stands = stands || s.stand.contains(next) || with.size() >= CellFall::kMostStray;
+                if (found.insert(next)) with.push_back(next);
             }
-            if (stands) {
-                s.stand.insert_all(found);
-                continue;
-            }
-            s.around.insert(s.around.end(), with.begin(), with.end());
-            s.seen.insert_all(found);
         }
-    }
+        if (stands) {
+            s.stand.insert_all(found);
+            return;
+        }
+        s.around.insert(s.around.end(), with.begin(), with.end());
+        s.seen.insert_all(found);
+    });
 }
 
 bool Loose::look_with(Search& s, std::vector<DeepCellId>& loose) const {
-    if (s.phase != Search::Phase::Strays) return look_leaves(s, loose);
-    look_strays(s);
+    if (s.phase == Search::Phase::Strays) {
+        look_strays(s);
+    } else if (s.phase == Search::Phase::Leaves) {
+        look_leaves(s);
+    } else if (!s.around.empty()) {
+        look_leaf_strays(s);
+    } else {
+        loose = s.goes.all();
+        return true;
+    }
     return false;
 }
 
-bool Loose::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
+void Loose::look_leaves(Search& s) const {
     // Out from what is loose, twice as far as it may take leaves: so what
     // stands near any of those is found.
     if (!s.leaves.empty()) {
         const auto [cell, away] = s.leaves.front();
         s.leaves.pop();
-        if (away >= 2 * leaf_reach_ || s.from_loose.size() > CellFall::kLeavesToFirm * most_cells_) return false;
-        for (const auto& [next, holds] : cells_.joined(cell)) {
+        if (away >= 2 * leaf_reach_ || s.from_loose.size() > CellFall::kLeavesToFirm * most_cells_) return;
+        const auto joined = cells_.joined(cell);
+        s.look_at_sides(cell, joined.count);
+        for (const auto& [next, holds] : joined) {
             if (is_light(holds) || (!s.seen.contains(next) && is_carried(s, next, holds))) {
                 if (s.from_loose.try_emplace(next, away + 1).second) s.leaves.push({next, away + 1});
             } else if (away > 0 && is_firm(holds) && !s.seen.contains(next)) {
                 if (s.from_standing.try_emplace(cell, 1).second) s.standing.push({cell, 1});
             }
         }
-        return false;
+        return;
     }
     // And back from what stands, through the same leaves.
     if (!s.standing.empty()) {
@@ -207,14 +246,50 @@ bool Loose::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
                 s.standing.push({next, away + 1});
             }
         }
-        return false;
+        return;
     }
-    loose = s.seen.all();
+    std::vector<DeepCellId> goes = s.seen.all();
     s.from_loose.each([&](const DeepCellId& cell, int away) {
         const int* other = s.from_standing.find(cell);
-        if (away <= leaf_reach_ && (other == nullptr || away <= *other)) loose.push_back(cell);
+        if (away <= leaf_reach_ && (other == nullptr || away <= *other)) goes.push_back(cell);
     });
-    return true;
+    look_for_leaf_strays(s, goes);
+}
+
+void Loose::look_for_leaf_strays(Search& s, const std::vector<DeepCellId>& goes) {
+    s.phase = Search::Phase::LeafStrays;
+    s.goes.insert(goes.begin(), goes.end());
+    s.around = std::move(s.rim);
+    std::erase_if(s.around, [&](const DeepCellId& cell) { return !s.goes.contains(cell); });
+    s.stand.clear();
+}
+
+void Loose::look_leaf_strays(Search& s) const {
+    const DeepCellId cell = s.around.back();
+    s.around.pop_back();
+    const auto known = [&](const DeepCellId& leaf) { return s.goes.contains(leaf) || s.stand.contains(leaf) || s.from_loose.contains(leaf); };
+    each_touching(cell, [&](const DeepCellId& near) {
+        if (!is_light(cells_.known(near)) || known(near)) return;
+        std::vector<DeepCellId> with{near};
+        CellSet found;
+        found.insert(near);
+        bool stands = false, many = false;
+        for (std::size_t i = 0; i < with.size() && !stands && !many; ++i) {
+            for (const auto& [next, holds] : cells_.joined(with[i])) {
+                if (s.goes.contains(next)) continue;
+                stands = stands || known(next) || (is_firm(holds) && !is_carried(s, next, holds));
+                if (found.insert(next)) with.push_back(next);
+            }
+            many = with.size() > CellFall::kMostStray;
+        }
+        if (stands || many) {
+            s.stand.insert_all(found);
+            if (!stands) s.apart.push_back(near);
+            return;
+        }
+        s.goes.insert_all(found);
+        s.around.insert(s.around.end(), with.begin(), with.end());
+    });
 }
 
 void Loose::all_go(const Search& s, const std::vector<DeepCellId>& loose) {
@@ -223,27 +298,25 @@ void Loose::all_go(const Search& s, const std::vector<DeepCellId>& loose) {
         // Those no farther than that go too.
         if (away > leaf_reach_ && !s.from_standing.contains(cell)) (s.carried.contains(cell) ? firm_seeds_ : leaf_seeds_).insert(cell);
     });
+    leaf_seeds_.insert(s.apart.begin(), s.apart.end());
     for (const DeepCellId& cell : loose) {
         firm_seeds_.erase(cell);
         leaf_seeds_.erase(cell);
     }
 }
 
-bool Loose::look_leaves_alone(std::vector<DeepCellId>& loose) {
+bool Loose::look_leaves_alone() {
     Search& s = *looking_;
     if (s.next.empty()) {
-        loose = s.seen.all();
-        held_leaves_.clear();
-        for (const DeepCellId& cell : loose) {
-            firm_seeds_.erase(cell);
-            leaf_seeds_.erase(cell);
-        }
-        return true;
+        look_for_leaf_strays(s, s.seen.all());
+        return false;
     }
     const DeepCellId cell = *s.next.begin();
     s.next.erase(s.next.begin());
     bool held = s.seen.size() > most_cells_;
-    for (const auto& [next, holds] : cells_.joined(cell)) {
+    const auto joined = cells_.joined(cell);
+    s.look_at_sides(cell, joined.count);
+    for (const auto& [next, holds] : joined) {
         const bool goes = is_light(holds) || is_carried(s, next, holds);
         if (is_firm(holds) && !goes && !held) {
             held = held_.contains(next);

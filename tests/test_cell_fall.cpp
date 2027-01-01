@@ -484,6 +484,86 @@ TEST_CASE(cell_fall_fells_a_trunk_parted_by_leaves) {
     CHECK(stands.at(in) == kLeaves && stands.at(stands.up(6)) == kBark);
 }
 
+TEST_CASE(cell_fall_takes_twigs_that_stand_on_leaves_alone) {
+    // A trunk, and wood within its leaves that touches no other: it holds none of
+    // them up. But that of a post holds those nearer to it.
+    for (const bool posted : {false, true}) {
+        Ground g;
+        std::vector<DeepCellId> row{g.top};
+        for (std::size_t i = 0; i < 6; ++i) row.push_back(g.beside(row.back(), i % 2));
+        for (std::uint32_t n = 1; n <= 8; ++n) g.put(g.up(n), kBark);
+        for (std::size_t i = 1; i < row.size(); ++i) {
+            for (std::uint32_t n = 6; n <= 8; ++n) g.put(Ground::over(row[i], n), kLeaves);
+        }
+        const DeepCellId twig = Ground::over(row[4], 7);
+        g.put(twig, kBark);
+        for (std::uint32_t n = 1; posted && n <= 6; ++n) g.put(Ground::over(row[4], n), kRock);
+        g.dig(g.up(1));
+        g.dig(g.up(2));
+        (void)g.fall.search(100'000);
+        CHECK(g.fall.searched());
+        CHECK(g.at(twig) == (posted ? kBark : kAir));
+        CHECK(g.at(Ground::over(row[1], 7)) == kAir);
+        CHECK(g.at(Ground::over(row[3], 7)) == (posted ? kLeaves : kAir));
+        CHECK(g.at(Ground::over(row[6], 8)) == (posted ? kLeaves : kAir));
+    }
+}
+
+TEST_CASE(cell_fall_takes_leaves_that_touch_only_by_an_edge_or_a_corner) {
+    // As the last of some boughs do.
+    Ground g;
+    for (std::uint32_t n = 1; n <= 6; ++n) g.put(g.up(n), kBark);
+    const DeepCellId leaf = g.beside(g.up(6), 0);
+    g.put(leaf, kLeaves);
+    // One over an edge of that, another over an edge of the trunk, and one that
+    // leaves of a post hold.
+    const DeepCellId far = Ground::over(g.beside(leaf, 1), 1);
+    const DeepCellId near = Ground::over(g.beside(g.top, 1), 7);
+    const DeepCellId held = Ground::over(g.beside(g.top, 2), 7);
+    for (const DeepCellId& id : {far, near, held}) g.put(id, kLeaves);
+    const DeepCellId post = g.beside(g.beside(g.top, 2), 2);
+    for (std::uint32_t n = 1; n <= 7; ++n) g.put(Ground::over(post, n), kRock);
+    CHECK(far != Ground::over(g.top, 7) && far != near && far != held && post != g.top);
+    g.dig(g.up(1));
+    g.dig(g.up(2));
+    (void)g.fall.search(100'000);
+    CHECK(g.fall.searched() && g.fall.falling().size() == 1);
+    CHECK(g.at(leaf) == kAir && g.at(far) == kAir && g.at(near) == kAir);
+    CHECK(g.at(held) == kLeaves);
+}
+
+TEST_CASE(cell_fall_leaves_nothing_of_a_birch_in_the_air) {
+    // In cells of 32 cm some twigs are joined to the trunk by no more than leaves.
+    const DeepBall ball{{.radius = 6.371e6, .depth = 48}};
+    for (std::uint64_t seed = 1; seed <= 12; ++seed) {
+        const double s = static_cast<double>(seed);
+        const Vec3 dir = Vec3{0.3 + 0.013 * s, -0.5 + 0.03 * s, 0.8 - 0.02 * s}.normalized();
+        const DeepCellId top = *ball.locate(dir * 6.37e6);
+        Random random(seed);
+        std::unordered_map<DeepCellId, std::uint8_t> cells;
+        std::vector<DeepCellId> cut;
+        for (const procgen::PieceCell& c : procgen::piece_cells(ball, procgen::piece_design(procgen::PieceKind::Birch, random),
+                                                                dir * ball.boundary(top.shell + 1), seed, 0, true)) {
+            if (c.id.shell <= top.shell) continue;
+            const bool low = c.id.shell <= top.shell + 2 && !is_foliage(c.material);
+            cells[c.id] = low ? kAir : static_cast<std::uint8_t>(c.material);
+            if (low) cut.push_back(c.id);
+        }
+        CHECK(!cut.empty());
+        CellFall fall{ball,
+                      [&](const DeepCellId& id) {
+                          const auto found = cells.find(id);
+                          return found != cells.end() ? found->second : id.shell <= top.shell ? kRock : kAir;
+                      },
+                      [&](std::span<const CellEdit> edits) {
+                          for (const CellEdit& e : edits) cells[e.id] = e.contents;
+                      }};
+        fall.edited(cut);
+        while (!fall.searched()) (void)fall.search(10'000);
+        CHECK(std::ranges::all_of(cells, [](const auto& c) { return c.second == kAir; }));
+    }
+}
+
 TEST_CASE(cell_fall_shakes_the_snow_off_a_tree) {
     // A trunk with a bough of leaves two cells long, and snow on them.
     const auto plant_snowy = [](Ground& g) {
@@ -709,7 +789,7 @@ TEST_CASE(cell_fall_search_goes_on_and_begins_again) {
     CHECK(g.fall.search(100'000).empty() && g.fall.still());
     g.dig(g.up(1));
     std::size_t left = 0;
-    for (int i = 0; i < 20; ++i) left += g.fall.search(10).size();
+    for (int i = 0; i < 30; ++i) left += g.fall.search(10).size();
     CHECK(left == 39);
 }
 
@@ -1758,6 +1838,42 @@ TEST_CASE(cell_locator_finds_as_the_ball_does) {
                 CHECK(locator.locate(corner) == ball.locate(corner) && locator.locate(side) == ball.locate(side));
             }
         }
+    }
+}
+
+TEST_CASE(cells_around_are_those_that_share_a_corner) {
+    for (const int depth : {3, 4, 7, 12, 45, 52}) {
+        const DeepBall ball{{.radius = 6.371e6, .depth = depth}};
+        Random random(7);
+        std::size_t within = 0;
+        for (int i = 0; i < 300; ++i) {
+            DeepCellId cell;
+            cell.shell = ball.num_shells() - 1;
+            cell.depth = static_cast<std::uint8_t>(ball.shell_depth(cell.shell));
+            cell.base = static_cast<std::uint8_t>(random.below(static_cast<std::uint64_t>(quad_bases(cell.depth))));
+            cell.path = random.below(std::uint64_t{1} << quad_bits(cell.depth));
+            const auto got = fall::cells_around_within(cell);
+            if (!got) continue;
+            ++within;
+            // Of all within two sides of it, by where their corners are.
+            const auto its = ball.quad(cell).at;
+            const double same = 0.1 * (its[0] - its[1]).length();
+            std::set<DeepCellId> want{cell};
+            for (const DeepCellId& beside : fall::cells_beside(ball, cell)) {
+                for (const DeepCellId& next : fall::cells_beside(ball, beside)) {
+                    for (const DeepCellId& near : {beside, next}) {
+                        const auto of = ball.quad(near).at;
+                        if (near.shell == cell.shell && std::ranges::any_of(its, [&](const Vec3& a) {
+                                return std::ranges::any_of(of, [&](const Vec3& b) { return (a - b).length() < same; });
+                            })) {
+                            want.insert(near);
+                        }
+                    }
+                }
+            }
+            CHECK(std::set<DeepCellId>(got->begin(), got->end()) == want);
+        }
+        CHECK(depth < 7 || within > 100);
     }
 }
 

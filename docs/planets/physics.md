@@ -50,7 +50,8 @@ Whole cells always touch, so whether two beside each other are joined follows fr
 From the cells beside an edit, those joined to them are followed, the lowest first. If they lead 64 cells down, to a sea's ice or to more than 8 192 cells, they are held; if they end before, all of them are loose. With a tree go:
 
 - the leaves nearer to it than to anything firm that stands, up to 12 cells away;
-- what touches it only by an edge or a corner, as some branches do, if nothing else holds it;
+- what touches it only by an edge or a corner, as some branches and leaves do, if nothing else holds it;
+- the twigs among its leaves that touch no other wood, which hold none of them;
 - the snow on its leaves, which holds none of them and is shaken off as they fall.
 
 ## Falling

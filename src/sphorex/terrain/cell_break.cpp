@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace sphorex::terrain::fall {
 
@@ -161,74 +164,95 @@ struct Crack {
     }
 };
 
+/// Along a way, how far what it stands on goes, and where that holds it.
+struct Stand {
+    double edge = -std::numeric_limits<double>::infinity();
+    std::vector<double> held;
+};
+
+/// What is on each side of a crack.
+struct Halves {
+    std::vector<FallingPiece::Part> near, far;
+    std::shared_ptr<const Body> near_body, far_body;
+};
+
 }  // namespace
 
-bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
-    if (piece.light_ || crowded(broken_.size())) return false;
-    const FallingPiece::Tipping& t = *piece.tipping_;
-    const Vec3 up = t.middle.normalized();
-    const Body* body = piece.body_.get();
-    const double cell_m = body ? body->block_m : ball_.shell_thickness();
+/// A piece that stops, and where it would break.
+class Pieces::Breaking {
+public:
+    Breaking(const Cells& cells, const FallingPiece& piece);
 
+    /// Does what it stops on leave any of it unheld along a way: past its edge,
+    /// or over a gap?
+    [[nodiscard]] bool is_unheld(const Vec3& ahead) const;
+    /// Where it breaks as it turns over and meets something there.
+    [[nodiscard]] Crack crack_turning(const Vec3& met_at) const;
+    /// Where it breaks as it stops straight down, along any of the ways that
+    /// leave some of it unheld.
+    [[nodiscard]] Crack crack_falling(const std::vector<Vec3>& ways) const;
+    [[nodiscard]] Halves halves(const Crack& crack) const;
+
+private:
+    [[nodiscard]] std::vector<Bit> find_bits() const;
+    /// None of one with a body_: its blocks tell what is firm in them.
+    [[nodiscard]] std::vector<Joint> find_joints() const;
+    [[nodiscard]] Stand stands_on(const Vec3& ahead) const;
+
+    const Cells& cells_;
+    const FallingPiece& piece_;
+    const FallingPiece::Tipping& tipping_;
+    Vec3 up_;
+    double cell_m_;  ///< or of a block
+    std::vector<Bit> bits_;  ///< its cells, or the blocks of its body_
+};
+
+Pieces::Breaking::Breaking(const Cells& cells, const FallingPiece& piece)
+    : cells_(cells), piece_(piece), tipping_(*piece.tipping_), up_(tipping_.middle.normalized()),
+      cell_m_(piece.body_ ? piece.body_->block_m : cells.ball().shell_thickness()), bits_(find_bits()) {}
+
+std::vector<Bit> Pieces::Breaking::find_bits() const {
     std::vector<Bit> bits;
-    std::unordered_map<DeepCellId, std::uint32_t> index;
-    if (body) {
+    if (const Body* body = piece_.body_.get()) {
         for (const Body::Lump& lump : body->lumps) {
             const Vec3& at = lump.is_firm() ? lump.firm_middle : lump.middle;
-            bits.push_back({come_down(ball_, at, piece.room), lump.tonnes, cell_m * cell_m, lump.is_firm(), &lump});
+            bits.push_back({come_down(cells_.ball(), at, piece_.room), lump.tonnes, body->block_m * body->block_m,
+                            lump.is_firm(), &lump});
         }
+        return bits;
     }
-    for (const FallingPiece::Part& part : body ? std::span<const FallingPiece::Part>{} : std::span(piece.parts)) {
-        const DeepCellId cell = FallingPiece::down(part.cell, piece.room);
-        const double area = cells_.area_of(cell);
-        if (is_firm(part.contents)) index.emplace(part.cell, static_cast<std::uint32_t>(bits.size()));
-        bits.push_back({cells_.middle_of(cell), cells_.tonnes_of(cell, part.contents), area, is_firm(part.contents), nullptr});
+    for (const FallingPiece::Part& part : piece_.parts) {
+        const DeepCellId cell = FallingPiece::down(part.cell, piece_.room);
+        bits.push_back({cells_.middle_of(cell), cells_.tonnes_of(cell, part.contents), cells_.area_of(cell),
+                        is_firm(part.contents), nullptr});
     }
-    // Along a way, how far what it stands on goes, and where that holds it.
-    struct Stand {
-        double edge = -std::numeric_limits<double>::infinity();
-        std::vector<double> held;
-    };
-    const auto stands_on = [&](const Vec3& ahead) {
-        Stand out;
-        for (const Vec3& corner : t.corners) out.edge = std::max(out.edge, dot(corner, ahead));
-        for (const Vec3& foot : t.feet) out.held.push_back(dot(foot, ahead));
-        std::ranges::sort(out.held);
-        return out;
-    };
-    // What it stops on may leave none of it unheld: most of those that fall.
-    std::vector<Vec3> ways;
-    if (!contact) {
-        for (std::size_t n = 0; n < kCrackWays; ++n) {
-            const Vec3 ahead = way_ahead(t, n, kCrackWays);
-            const auto [edge, held] = stands_on(ahead);
-            double end = -std::numeric_limits<double>::infinity();
-            for (const Bit& bit : bits) {
-                if (bit.firm) end = std::max(end, dot(bit.place, ahead));
-            }
-            bool open = end > edge + 2.0 * cell_m;
-            for (std::size_t i = 1; i < held.size(); ++i) open = open || held[i] - held[i - 1] > 3.0 * cell_m;
-            if (open) ways.push_back(ahead);
-        }
-        if (ways.empty()) return false;
-    }
+    return bits;
+}
 
-    std::vector<std::vector<Joint>> found(detail::block_count(bits.size()));
-    if (!body) detail::in_parallel(bits.size(), [&](const detail::Part& share) {
+std::vector<Joint> Pieces::Breaking::find_joints() const {
+    if (piece_.body_) return {};
+    const Matters& matters = cells_.matters();
+    std::unordered_map<DeepCellId, std::uint32_t> index;
+    for (std::size_t i = 0; i < bits_.size(); ++i) {
+        if (bits_[i].firm) index.emplace(piece_.parts[i].cell, static_cast<std::uint32_t>(i));
+    }
+    std::vector<std::vector<Joint>> found(detail::block_count(bits_.size()));
+    detail::in_parallel(bits_.size(), [&](const detail::Part& share) {
         for (std::size_t block = share.first_block(); block < share.end_block(); ++block) {
-            const std::size_t end = std::min(bits.size(), (block + 1) * detail::kBlockCells);
+            const std::size_t end = std::min(bits_.size(), (block + 1) * detail::kBlockCells);
             for (std::size_t i = block * detail::kBlockCells; i < end; ++i) {
-                if (!bits[i].firm) continue;
-                const FallingPiece::Part& part = piece.parts[i];
+                if (!bits_[i].firm) continue;
+                const FallingPiece::Part& part = piece_.parts[i];
                 for (const DeepCellId& next : cells_.beside(part.cell)) {
                     const auto other = index.find(next);
-                    if (other == index.end() || other->second <= i || !bits[other->second].firm) continue;
-                    const FallingPiece::Part& there = piece.parts[other->second];
+                    if (other == index.end() || other->second <= i || !bits_[other->second].firm) continue;
+                    const FallingPiece::Part& there = piece_.parts[other->second];
                     if (material_bond(part.contents, there.contents) == Bond::None) continue;
-                    const Matter &one = matters_[part.contents], &two = matters_[there.contents];
+                    const Matter &one = matters[part.contents], &two = matters[there.contents];
                     const bool over = next.shell != part.cell.shell;
                     found[block].push_back({static_cast<std::uint32_t>(i), other->second,
-                                            over ? bits[i].area : side_of(bits[i].area) * cell_m, over ? std::sqrt(bits[i].area) : cell_m,
+                                            over ? bits_[i].area : side_of(bits_[i].area) * cell_m_,
+                                            over ? std::sqrt(bits_[i].area) : cell_m_,
                                             one.strength < two.strength ? &one : &two});
                 }
             }
@@ -236,98 +260,147 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
     });
     std::vector<Joint> joints;
     for (const std::vector<Joint>& some : found) joints.insert(joints.end(), some.begin(), some.end());
+    return joints;
+}
 
+Stand Pieces::Breaking::stands_on(const Vec3& ahead) const {
+    Stand out;
+    for (const Vec3& corner : tipping_.corners) out.edge = std::max(out.edge, dot(corner, ahead));
+    for (const Vec3& foot : tipping_.feet) out.held.push_back(dot(foot, ahead));
+    std::ranges::sort(out.held);
+    return out;
+}
+
+bool Pieces::Breaking::is_unheld(const Vec3& ahead) const {
+    const auto [edge, held] = stands_on(ahead);
+    double end = -std::numeric_limits<double>::infinity();
+    for (const Bit& bit : bits_) {
+        if (bit.firm) end = std::max(end, dot(bit.place, ahead));
+    }
+    bool open = end > edge + 2.0 * cell_m_;
+    for (std::size_t i = 1; i < held.size(); ++i) open = open || held[i] - held[i - 1] > 3.0 * cell_m_;
+    return open;
+}
+
+Crack Pieces::Breaking::crack_turning(const Vec3& met_at) const {
+    const std::vector<Joint> joints = find_joints();
     Crack crack;
-    if (contact) {
-        // It turns no more: held by the edge it turned over and by what it met,
-        // and the farther a part is from the edge, the harder it is stopped.
-        const Turn& turn = *piece.turn;
-        const Vec3 ahead = cross(turn.axis, turn.pivot.normalized());
-        const Vec3 met = turn.turned(contact->place, -turn.angle) - turn.pivot;
-        const double far = dot(met, up) * dot(met, up) + dot(met, ahead) * dot(met, ahead);
-        const double all = t.moment();
-        const double energy = t.energy(turn.speed);
-        const double wide = std::sqrt(bits.front().area);
-        for (const bool high : {true, false}) {
-            const Vec3 along = high ? up : ahead;
-            const Beam beam = beam_of(bits, joints, along, high ? ahead : up, high ? cell_m : wide);
-            const double edge = dot(turn.pivot, along), there = dot(met, along);
-            for (const Cut& cut : beam.cuts) {
-                const double c = cut.at - edge;
-                if (c <= 0.0) continue;
-                // Of those past it, by how far they are from the edge and from it.
-                const double first = cut.moment - edge * cut.beyond;
-                const double second = cut.moment2 - 2.0 * edge * cut.moment + edge * edge * cut.beyond;
-                double bent = second - c * first;
-                if (there > c) bent -= all * there / far * (there - c);
-                crack.look(beam, cut, std::abs(bent), energy);
-            }
-        }
-    } else {
-        const double lively = 0.5 * piece.speed * piece.speed;
-        const auto look_along = [&](const Vec3& ahead, Crack& worst) {
-            const Beam beam = beam_of(bits, joints, ahead, up, std::sqrt(bits.front().area));
-            const auto [edge, held] = stands_on(ahead);
-            for (const Cut& cut : beam.cuts) {
-                if (cut.at >= edge - 0.5 * beam.width) {
-                    // What sticks out past all it stands on.
-                    worst.look(beam, cut, cut.moment - cut.at * cut.beyond, lively * cut.beyond);
-                    continue;
-                }
-                const auto after = std::ranges::upper_bound(held, cut.at);
-                if (after == held.begin() || after == held.end()) continue;
-                // Over a gap, held at both its ends.
-                const double one = *(after - 1), two = *after;
-                if (two - one <= 3.0 * cell_m) continue;
-                double tonnes = 0.0;
-                for (const Bit& bit : bits) {
-                    const double s = dot(bit.place, ahead);
-                    if (s > one && s < two) tonnes += bit.tonnes;
-                }
-                worst.look(beam, cut, 0.5 * tonnes / (two - one) * (cut.at - one) * (two - cut.at), lively * tonnes);
-            }
-        };
-        std::vector<Crack> cracks(ways.size());
-        detail::for_each_item(ways.size(), [&](std::size_t i) { look_along(ways[i], cracks[i]); });
-        for (const Crack& other : cracks) {
-            if (other.worst > crack.worst) crack = other;
+    // It turns no more: held by the edge it turned over and by what it met,
+    // and the farther a part is from the edge, the harder it is stopped.
+    const Turn& turn = *piece_.turn;
+    const Vec3 ahead = cross(turn.axis, turn.pivot.normalized());
+    const Vec3 met = turn.turned(met_at, -turn.angle) - turn.pivot;
+    const double far = dot(met, up_) * dot(met, up_) + dot(met, ahead) * dot(met, ahead);
+    const double all = tipping_.moment();
+    const double energy = tipping_.energy(turn.speed);
+    const double wide = std::sqrt(bits_.front().area);
+    for (const bool high : {true, false}) {
+        const Vec3 along = high ? up_ : ahead;
+        const Beam beam = beam_of(bits_, joints, along, high ? ahead : up_, high ? cell_m_ : wide);
+        const double edge = dot(turn.pivot, along), there = dot(met, along);
+        for (const Cut& cut : beam.cuts) {
+            const double c = cut.at - edge;
+            if (c <= 0.0) continue;
+            // Of those past it, by how far they are from the edge and from it.
+            const double first = cut.moment - edge * cut.beyond;
+            const double second = cut.moment2 - 2.0 * edge * cut.moment + edge * edge * cut.beyond;
+            double bent = second - c * first;
+            if (there > c) bent -= all * there / far * (there - c);
+            crack.look(beam, cut, std::abs(bent), energy);
         }
     }
-    if (crack.worst <= 0.0) return false;
+    return crack;
+}
 
-    std::vector<FallingPiece::Part> near, far;
-    std::shared_ptr<const Body> near_body, far_body;
+Crack Pieces::Breaking::crack_falling(const std::vector<Vec3>& ways) const {
+    const std::vector<Joint> joints = find_joints();
+    Crack crack;
+    const double lively = 0.5 * piece_.speed * piece_.speed;
+    const auto look_along = [&](const Vec3& ahead, Crack& worst) {
+        const Beam beam = beam_of(bits_, joints, ahead, up_, std::sqrt(bits_.front().area));
+        const auto [edge, held] = stands_on(ahead);
+        for (const Cut& cut : beam.cuts) {
+            if (cut.at >= edge - 0.5 * beam.width) {
+                // What sticks out past all it stands on.
+                worst.look(beam, cut, cut.moment - cut.at * cut.beyond, lively * cut.beyond);
+                continue;
+            }
+            const auto after = std::ranges::upper_bound(held, cut.at);
+            if (after == held.begin() || after == held.end()) continue;
+            // Over a gap, held at both its ends.
+            const double one = *(after - 1), two = *after;
+            if (two - one <= 3.0 * cell_m_) continue;
+            double tonnes = 0.0;
+            for (const Bit& bit : bits_) {
+                const double s = dot(bit.place, ahead);
+                if (s > one && s < two) tonnes += bit.tonnes;
+            }
+            worst.look(beam, cut, 0.5 * tonnes / (two - one) * (cut.at - one) * (two - cut.at), lively * tonnes);
+        }
+    };
+    std::vector<Crack> cracks(ways.size());
+    detail::for_each_item(ways.size(), [&](std::size_t i) { look_along(ways[i], cracks[i]); });
+    for (const Crack& other : cracks) {
+        if (other.worst > crack.worst) crack = other;
+    }
+    return crack;
+}
+
+Halves Pieces::Breaking::halves(const Crack& crack) const {
+    const Body* body = piece_.body_.get();
+    Halves out;
     if (body) {
         // Block by block: each half has those of the whole.
         std::vector<char> is_far;
-        for (const Bit& bit : bits) is_far.push_back(dot(bit.place, crack.along) < crack.at ? 0 : 1);
+        for (const Bit& bit : bits_) is_far.push_back(dot(bit.place, crack.along) < crack.at ? 0 : 1);
         for (const bool other : {false, true}) {
-            Body::Half half = body->half(piece.parts, is_far, other ? 1 : 0);
-            (other ? far : near) = std::move(half.parts);
-            (other ? far_body : near_body) = std::move(half.body);
+            Body::Half half = body->half(piece_.parts, is_far, other ? 1 : 0);
+            (other ? out.far : out.near) = std::move(half.parts);
+            (other ? out.far_body : out.near_body) = std::move(half.body);
         }
     }
-    for (std::size_t i = 0; !body && i < bits.size(); ++i) {
-        (dot(bits[i].place, crack.along) < crack.at ? near : far).push_back(piece.parts[i]);
+    for (std::size_t i = 0; !body && i < bits_.size(); ++i) {
+        (dot(bits_[i].place, crack.along) < crack.at ? out.near : out.far).push_back(piece_.parts[i]);
     }
+    return out;
+}
+
+bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
+    if (piece.light_ || crowded(broken_.size())) return false;
+    const Breaking breaking(cells_, piece);
+    // What it stops on may leave none of it unheld: most of those that fall.
+    std::vector<Vec3> ways;
+    if (!contact) {
+        for (std::size_t n = 0; n < kCrackWays; ++n) {
+            const Vec3 ahead = way_ahead(*piece.tipping_, n, kCrackWays);
+            if (breaking.is_unheld(ahead)) ways.push_back(ahead);
+        }
+        if (ways.empty()) return false;
+    }
+    const Crack crack = contact ? breaking.crack_turning(contact->place) : breaking.crack_falling(ways);
+    if (crack.worst <= 0.0) return false;
+
+    Halves halves = breaking.halves(crack);
     blows_.erase(piece.number);
-    FallingPiece other = part_of(piece, std::move(far), std::move(far_body), crack.share);
-    if (contact && other.turn->angle > kApartTurn) {
-        // To turn as far about another pivot is to turn about this one and move.
-        const Turn& turn = *other.turn;
-        const Vec3 moved = (turn.turned(turn.pivot + crack.along, turn.angle) - turn.pivot) * (kApart * ball_.shell_thickness());
-        Turn apart = turn;
-        apart.pivot += moved * 0.5 + cross(turn.axis, moved) * (0.5 / std::tan(0.5 * turn.angle));
-        Turn whole = apart;
-        whole.angle = 0.0;  // all that is there counts
-        if (!meets(*other.tipping_, whole, apart.angle, 1)) {
-            other.tipping_->reach = 0.0;
-            set_way(other, apart);
-        }
-    }
+    FallingPiece other = part_of(piece, std::move(halves.far), std::move(halves.far_body), crack.share);
+    if (contact && other.turn->angle > kApartTurn) set_apart(other, crack.along);
     broken_.push_back(std::move(other));
-    piece = part_of(piece, std::move(near), std::move(near_body), crack.share);
+    piece = part_of(piece, std::move(halves.near), std::move(halves.near_body), crack.share);
     return true;
+}
+
+void Pieces::set_apart(FallingPiece& half, const Vec3& along) const {
+    // To turn as far about another pivot is to turn about this one and move.
+    const Turn& turn = *half.turn;
+    const Vec3 moved = (turn.turned(turn.pivot + along, turn.angle) - turn.pivot) * (kApart * ball_.shell_thickness());
+    Turn apart = turn;
+    apart.pivot += moved * 0.5 + cross(turn.axis, moved) * (0.5 / std::tan(0.5 * turn.angle));
+    Turn whole = apart;
+    whole.angle = 0.0;  // all that is there counts
+    if (!meets(*half.tipping_, whole, apart.angle, 1)) {
+        half.tipping_->reach = 0.0;
+        set_way(half, apart);
+    }
 }
 
 FallingPiece Pieces::part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts,

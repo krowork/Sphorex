@@ -250,10 +250,14 @@ private:
     void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
     /// Knocked off a wall, it flies: a block for each cell of these.
     void fling(const FallingPiece& rims, const Vec3& ahead, double speed);
+    class Breaking;  ///< where one does (cell_break.cpp)
     /// Does it break as it stops, against what it met turning over or, if
     /// none, straight down? Then it is the half nearer the edge, or the middle, and
     /// the other is in broken_.
     bool breaks(FallingPiece& piece, const Contact* contact);
+    /// The half of what broke turning over, moved on that way, off the other, if
+    /// there is room.
+    void set_apart(FallingPiece& half, const Vec3& along) const;
     /// Some of its cells (and their blocks, if it has a body_), going on with this share of its speed.
     FallingPiece part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts,
                          std::shared_ptr<const Body> body, double share);
